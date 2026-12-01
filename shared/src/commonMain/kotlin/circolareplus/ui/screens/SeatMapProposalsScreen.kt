@@ -20,6 +20,7 @@ import circolareplus.algorithms.DeskAssignment
 import circolareplus.algorithms.SeatMapProposal
 import circolareplus.design.*
 import circolareplus.domain.model.User
+import circolareplus.platform.SeatMapPerspective
 
 /** Map-first comparison; controls follow the map instead of leaving an empty action dock. */
 @Composable
@@ -42,12 +43,13 @@ fun SeatMapProposalsScreen(
         proposals.sortedWith(circolareplus.algorithms.SeatMapRanking.bestFirst)
     }
     var previewId by remember { mutableStateOf<String?>(null) }
+    var perspective by remember { mutableStateOf(SeatMapPerspective.STUDENT) }
     var showRewindConfirm by remember { mutableStateOf(false) }
     var showAnalysis by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     LaunchedEffect(rankedProposals) { previewId = rankedProposals.firstOrNull()?.id }
     val selected = rankedProposals.firstOrNull { it.id == previewId } ?: rankedProposals.firstOrNull()
-    val cells = remember(selected?.assignments) { deskGridCells(selected?.assignments.orEmpty()) }
+    val cells = remember(selected?.assignments, perspective) { deskGridCells(selected?.assignments.orEmpty(), perspective) }
     val bestId = rankedProposals.firstOrNull()?.id
     val retainedCount = rankedProposals.count { it.id in retainedProposalIds }
 
@@ -60,6 +62,14 @@ fun SeatMapProposalsScreen(
             Text(if (rankedProposals.size == 1) "1 proposta" else "${rankedProposals.size} proposte",
                 style = MaterialTheme.typography.labelMedium, color = AppTheme.TextMuted)
             Row(verticalAlignment = Alignment.CenterVertically) {
+                circolareplus.design.AilaTextButton(onClick = {
+                    perspective = if (perspective == SeatMapPerspective.TEACHER) SeatMapPerspective.STUDENT else SeatMapPerspective.TEACHER
+                }) {
+                    Text(
+                        if (perspective == SeatMapPerspective.TEACHER) "Vista studenti" else "Vista prof",
+                        color = AppTheme.TextMuted
+                    )
+                }
                 circolareplus.design.AilaTextButton(onClick = onRegenerate, enabled = !isBusy) {
                     AppIcons.Refresh(modifier = Modifier.size(18.dp), color = AppTheme.PrimaryBlue)
                     Spacer(Modifier.width(6.dp))
@@ -144,15 +154,20 @@ fun SeatMapProposalsScreen(
                     Text(generationSummary, style = MaterialTheme.typography.bodySmall, color = AppTheme.TextMuted,
                         modifier = Modifier.padding(bottom = 4.dp))
                 }
-                fullRow {
+                val boardDivider: @Composable () -> Unit = {
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         HorizontalDivider(Modifier.weight(1f), color = AppTheme.Hairline)
-                        Text("Lavagna e cattedra", style = MaterialTheme.typography.labelSmall, color = AppTheme.TextMuted)
+                        Text(
+                            if (perspective == SeatMapPerspective.TEACHER) "Lavagna e cattedra · Vista prof" else "Lavagna e cattedra",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AppTheme.TextMuted
+                        )
                         HorizontalDivider(Modifier.weight(1f), color = AppTheme.Hairline)
                     }
                 }
-                itemsIndexed(cells.second, key = { index, _ -> "${selected.id}-$index" }) { _, cell ->
+                if (perspective == SeatMapPerspective.STUDENT) fullRow { boardDivider() }
+                itemsIndexed(cells.second, key = { index, _ -> "${selected.id}-$perspective-$index" }) { _, cell ->
                     val itemModifier = if (AppTheme.reduceMotion) Modifier else Modifier.animateItem()
                     if (cell == null) Spacer(Modifier)
                     else if (cell.value.isVacantDesk) {
@@ -163,6 +178,7 @@ fun SeatMapProposalsScreen(
                     } else SeatMapDeskCard(cell.value, studentsMap, showThirdSeat = cell.value.hasThirdSeat,
                         modifier = itemModifier, showSeatNumbers = false)
                 }
+                if (perspective == SeatMapPerspective.TEACHER) fullRow { boardDivider() }
                 fullRow {
                     // Actions stay adjacent to the map, including on tall phone screens.
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp),

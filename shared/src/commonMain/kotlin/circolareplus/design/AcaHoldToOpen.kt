@@ -16,29 +16,38 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 private const val AcaHoldMillis = 650L
+private const val AcaHoldRevealDelayMillis = 120L
 
 /** Observes unclaimed touches without stealing scrolling, controls or text selection. */
 @Composable
 fun Modifier.acaHoldToOpen(enabled: Boolean, surfaceKey: Any?, onOpen: () -> Unit): Modifier {
-    var origin by remember { mutableStateOf<Offset?>(null) }
+    val originState = remember { mutableStateOf<Offset?>(null) }
     val progress = remember { Animatable(0f) }
     val open by rememberUpdatedState(onOpen)
     val haptics = LocalHapticFeedback.current
     val accent = AppTheme.PrimaryBlue
     val reduced = AppTheme.reduceMotion
-    LaunchedEffect(origin) {
-        progress.snapTo(0f)
-        if (origin != null) progress.animateTo(1f, tween(AcaHoldMillis.toInt(), easing = LinearEasing))
-    }
+    val scope = rememberCoroutineScope()
     return this.pointerInput(enabled, surfaceKey) {
         if (!enabled) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
             // Clickable and editable children own their press from the first event.
             if (down.isConsumed || currentEvent.changes.count { it.pressed } != 1) return@awaitEachGesture
-            origin = down.position
+            // Non attiva animazioni ne' invalidazioni grafiche nei primi 120ms: uno scroll o un tap
+            // rapido non tocca mai la composizione o il draw della shell.
+            val revealJob = scope.launch {
+                kotlinx.coroutines.delay(AcaHoldRevealDelayMillis)
+                originState.value = down.position
+                progress.snapTo(0f)
+                progress.animateTo(
+                    1f,
+                    tween((AcaHoldMillis - AcaHoldRevealDelayMillis).toInt(), easing = LinearEasing)
+                )
+            }
             try {
                 val cancelled = withTimeoutOrNull(AcaHoldMillis) {
                     while (true) {
@@ -53,7 +62,8 @@ fun Modifier.acaHoldToOpen(enabled: Boolean, surfaceKey: Any?, onOpen: () -> Uni
                     @Suppress("UNREACHABLE_CODE") false
                 }
                 if (cancelled == null) {
-                    origin = null
+                    revealJob.cancel()
+                    originState.value = null
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     open()
                     // Suppress a trailing tap if opening ACA leaves the source composed.
@@ -63,12 +73,13 @@ fun Modifier.acaHoldToOpen(enabled: Boolean, surfaceKey: Any?, onOpen: () -> Uni
                     } while (event.changes.any { it.pressed })
                 }
             } finally {
-                origin = null
+                revealJob.cancel()
+                originState.value = null
             }
         }
     }.drawWithContent {
         drawContent()
-        origin?.let { point ->
+        originState.value?.let { point ->
             val gain = if(reduced) 1f else (progress.value * 5f).coerceIn(0f, 1f)
             val radius = (23f + 2f * gain).dp.toPx()
             drawCircle(accent.copy(alpha = .14f * gain), radius, point, style = Stroke(2.dp.toPx()))

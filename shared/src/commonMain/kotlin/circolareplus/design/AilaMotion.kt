@@ -538,15 +538,13 @@ fun AilaWarmUp(pages: List<@Composable () -> Unit>) {
     if (AilaWarmUpMemory.done || AppTheme.liteEffects) return
     var index by remember { mutableStateOf(-1) }
     LaunchedEffect(Unit) {
-        // Prima: 2,5 s di attesa e 1,2 s per pagina, quindi i primi tocchi (che arrivano subito)
-        // trovavano ancora le pagine "fredde". Ora si parte quasi subito e ogni pagina resta il
-        // tempo di comporsi e disegnarsi una volta.
-        delay(700)
+        // Attende che la prima interazione / scroll iniziale si assesti prima di scaldare le pagine nascoste.
+        delay(2_500)
         for (i in pages.indices) {
             index = i
             delay(350)
             index = -1
-            delay(120)
+            delay(300)
         }
         AilaWarmUpMemory.done = true
     }
@@ -738,6 +736,9 @@ fun Modifier.ailaTransformOrigin(
     /** Colore del pulsante: lo rende un'origine "da pulsante" (vedi [AilaTransformOrigin.buttonColor]). */
     buttonColor: Color? = null
 ): Modifier {
+    // Container transform e' disattivato: evita di registrare onGloballyPositioned + boundsInRoot +
+    // coroutine pointerInput su ogni card, riga e pulsante di tutta l'app.
+    if (!AILA_CONTAINER_TRANSFORM_ENABLED) return this
     val holder = remember { arrayOf<androidx.compose.ui.geometry.Rect?>(null) }
     val liveHolder = remember { arrayOf<AilaTransformOrigin?>(null) }
     val density = androidx.compose.ui.platform.LocalDensity.current

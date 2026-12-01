@@ -32,16 +32,26 @@ import circolareplus.util.today
 /** Static texture: no timer or infinite invalidation while the user scrolls. */
 fun Modifier.nothingGrid(ink: Color = AppTheme.TextFaint.copy(alpha = .16f)): Modifier = drawWithCache {
     val gap = 8.dp.toPx()
-    val radius = .65.dp.toPx()
+    val diameter = 1.3.dp.toPx()
+    val points = ArrayList<androidx.compose.ui.geometry.Offset>()
+    var x = gap
+    while (x < size.width) {
+        var y = gap
+        while (y < size.height) {
+            points.add(androidx.compose.ui.geometry.Offset(x, y))
+            y += gap
+        }
+        x += gap
+    }
     onDrawBehind {
-        var x = gap
-        while (x < size.width) {
-            var y = gap
-            while (y < size.height) {
-                drawCircle(ink, radius, Offset(x, y))
-                y += gap
-            }
-            x += gap
+        if (points.isNotEmpty()) {
+            drawPoints(
+                points = points,
+                pointMode = androidx.compose.ui.graphics.PointMode.Points,
+                color = ink,
+                strokeWidth = diameter,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round
+            )
         }
     }
 }

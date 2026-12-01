@@ -17,7 +17,26 @@ import circolareplus.domain.model.User
  * Lancia in caso di errore — nessun degrado silenzioso come per le notifiche push: chi chiama
  * questa funzione (vedi MainAppShell) cattura l'eccezione e mostra il messaggio all'utente.
  */
+/**
+ * Punto di vista con cui leggere o stampare la mappa posti:
+ * - [STUDENT]: vista dell'aula dagli studenti (lavagna e cattedra in alto, F1 in alto, C1 a sinistra).
+ * - [TEACHER]: vista dalla cattedra del professore (ruotata di 180°: lavagna e cattedra in basso,
+ *   F1 subito sopra la cattedra e colonne invertite destra/sinistra).
+ */
+enum class SeatMapPerspective {
+    STUDENT,
+    TEACHER
+}
+
+/** Cosa includere nel PDF esportato della mappa posti. */
+enum class SeatMapPdfMode {
+    STUDENT,
+    TEACHER,
+    BOTH
+}
+
 expect suspend fun exportSeatMapPdf(
     assignments: List<DeskAssignment>,
-    studentsMap: Map<String, User>
+    studentsMap: Map<String, User>,
+    mode: SeatMapPdfMode = SeatMapPdfMode.STUDENT
 )

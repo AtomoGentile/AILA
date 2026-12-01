@@ -127,13 +127,24 @@ fun ForumScreen(
             moreThreads = result.hasMore
             return
         }
-        val next = repo.thread(id, if (older) snapshot?.nextBefore else null)
-        try {
-            val proposals = repo.calendarProposals(id)
-            if (threadId == id && calendarProposals != proposals) calendarProposals = proposals
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {}
+        val (next, proposals) = coroutineScope {
+            val threadDeferred = async {
+                repo.thread(id, if (older) snapshot?.nextBefore else null)
+            }
+            val proposalsDeferred = async {
+                try {
+                    repo.calendarProposals(id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            threadDeferred.await() to proposalsDeferred.await()
+        }
+        if (threadId == id && proposals != null && calendarProposals != proposals) {
+            calendarProposals = proposals
+        }
 
         if (threadId != id) return
         val previous = snapshot?.takeIf { it.thread.id == id }
@@ -164,6 +175,7 @@ fun ForumScreen(
         }
     }
 
+    val screenActive by rememberUpdatedState(isActive)
     LaunchedEffect(threadId, threadFilter, canSignModeration) {
         calendarProposals = emptyList()
         proposalError = null
@@ -175,19 +187,27 @@ fun ForumScreen(
         pendingAttachments = emptyList()
         error = null
         try {
-            refresh()
-            reloadDeleteRequests()
+            coroutineScope {
+                val r = async { refresh() }
+                val d = async { reloadDeleteRequests() }
+                r.await()
+                d.await()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             error = e.message
         }
-        while (isActive) {
+        while (this.isActive) {
             delay(15_000)
-            if (AppForeground.isForeground) {
+            if (AppForeground.isForeground && screenActive) {
                 try {
-                    refresh()
-                    reloadDeleteRequests()
+                    coroutineScope {
+                        val r = async { refresh() }
+                        val d = async { reloadDeleteRequests() }
+                        r.await()
+                        d.await()
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {}

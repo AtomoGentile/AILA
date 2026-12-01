@@ -298,8 +298,15 @@ class LocalSettingsManager(
      * chiudere il flusso lato studente — sa di aver finito e non tocca più i voti per sbaglio —
      * ma il Rappresentante non può vedere chi ha inviato.
      */
+    fun getSubmittedPollIds(): Set<String> =
+        settings.getStringOrNull(KEY_SUBMITTED_POLLS)
+            ?.split("\n")
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            .orEmpty()
+
     fun isPollSubmitted(pollId: String): Boolean =
-        pollId in (settings.getStringOrNull(KEY_SUBMITTED_POLLS)?.split("\n").orEmpty())
+        pollId in getSubmittedPollIds()
 
     fun setPollSubmitted(pollId: String, submitted: Boolean) {
         val current = settings.getStringOrNull(KEY_SUBMITTED_POLLS)?.split("\n")

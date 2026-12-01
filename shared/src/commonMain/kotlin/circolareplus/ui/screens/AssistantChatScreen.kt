@@ -304,7 +304,9 @@ fun AssistantChatScreen(
     ) {
         val drawerWidth = (maxWidth * 0.82f).coerceIn(272.dp, 336.dp)
         val drawerWidthPx = with(density) { drawerWidth.toPx() }
-        val progress = drawerProgress.value
+        // Non leggere drawerProgress.value in composizione: aprire o trascinare il drawer non
+        // deve ricomporre l'intera chat a ogni frame.
+        val drawerVisible by remember { androidx.compose.runtime.derivedStateOf { drawerProgress.value > 0.005f } }
 
         Box(
             modifier = Modifier
@@ -599,12 +601,13 @@ fun AssistantChatScreen(
         }
 
         // Scrim scuro + pannello cronologia che scorre da sinistra SOPRA la chat immobile
-        if (progress > 0.005f) {
+        if (drawerVisible) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(9f)
-                    .background(Color.Black.copy(alpha = 0.50f * progress))
+                    .graphicsLayer { alpha = 0.50f * drawerProgress.value }
+                    .background(Color.Black)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -613,17 +616,19 @@ fun AssistantChatScreen(
                     .semantics { contentDescription = "Chiudi menu chat" }
             )
 
-            val drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
+            val drawerShape = remember { RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp) }
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .fillMaxHeight()
                     .zIndex(10f)
                     .graphicsLayer {
-                        translationX = -drawerWidthPx * (1f - progress)
+                        val p = drawerProgress.value
+                        translationX = -drawerWidthPx * (1f - p)
+                        shadowElevation = 24.dp.toPx() * p
+                        shape = drawerShape
+                        clip = true
                     }
-                    .shadow(24.dp * progress, drawerShape, ambientColor = Color.Black.copy(alpha = 0.5f))
-                    .clip(drawerShape)
                     .border(1.dp, palette.hairline, drawerShape)
             ) {
                 AssistantLeftDrawer(

@@ -108,7 +108,7 @@ fun HomeScreen(
     val sectionGap = if(AppTheme.isNothing) circolareplus.design.NothingSpacing.Section else AppTheme.Space20
 
     // Circolare più recente (numero più alto): mostrata in evidenza, se ce n'è almeno una.
-    val latestCircular = circulars.maxByOrNull { it.number } ?: circulars.maxByOrNull { it.number }
+    val latestCircular = remember(circulars) { circulars.maxByOrNull { it.number } }
     // Prime 3 scadenze **future**. Prima si prendevano le prime tre della lista e basta, poi si
     // confrontavano le date come stringhe: un "2026-9-5" scritto senza zeri (arriva dagli eventi
     // generati dall'AI) risultava "maggiore" di "2026-09-20" e una verifica di settembre restava

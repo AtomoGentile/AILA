@@ -66,19 +66,28 @@ fun CircularsScreen(
         // Circolari/Bacheca in cima, e lo spazio serve per leggere.
 
         val relevanceFilterOptions = remember { listOf<CircularRelevanceBadge?>(null, CircularRelevanceBadge.RELEVANT, CircularRelevanceBadge.POTENTIAL, CircularRelevanceBadge.NOT_RELEVANT) }
+        val filterLabels = remember { listOf("Tutte", "Per te", "Possibili", "Altre") }
+        val filterDots = remember(AppTheme.BadgeRelevantGreen, AppTheme.BadgePotentialYellow, AppTheme.BadgeNotRelevantGray) {
+            listOf(null, AppTheme.BadgeRelevantGreen, AppTheme.BadgePotentialYellow, AppTheme.BadgeNotRelevantGray)
+        }
         if(aiEnabled) circolareplus.design.AilaFilterBar(
-            labels=listOf("Tutte","Per te","Possibili","Altre"),
+            labels=filterLabels,
             selectedIndex=relevanceFilterOptions.indexOf(selectedFilter),
             onSelect={selectedFilter=relevanceFilterOptions[it]},
-            dots=listOf(null,AppTheme.BadgeRelevantGreen,AppTheme.BadgePotentialYellow,AppTheme.BadgeNotRelevantGray)
+            dots=filterDots
         )
 
         Spacer(modifier = Modifier.height(AppTheme.Space16))
 
-        val filteredCirculars = circulars.filter { circ ->
-            val matchesFilter = if (selectedFilter == null) true
-                else classifications[circ.number]?.badge == selectedFilter
-            !aiEnabled || matchesFilter
+        val analyzingSet = remember(analyzingNumbers) { analyzingNumbers.toHashSet() }
+        val filteredCirculars = remember(circulars, selectedFilter, aiEnabled, classifications, classifications.size) {
+            if (!aiEnabled || selectedFilter == null) circulars
+            else circulars.filter { circ -> classifications[circ.number]?.badge == selectedFilter }
+        }
+        val pending = remember(circulars, aiEnabled, analyzingSet) {
+            if (!aiEnabled || analyzingSet.isEmpty()) emptyList()
+            else circulars.filter { circ -> circ.number in analyzingSet }
+                .sortedByDescending { it.number }
         }
 
         // Cambiando filtro si torna in cima: la lista tiene la posizione per chiave,
@@ -93,14 +102,12 @@ fun CircularsScreen(
             contentPadding = PaddingValues(bottom = AppTheme.Space24 + circolareplus.design.LocalBottomBarPadding.current),
             modifier = Modifier.fillMaxSize()
         ) {
-            val pending = (if (aiEnabled) circulars else emptyList()).filter { circ -> circ.number in analyzingNumbers }
-                .sortedWith(compareByDescending<Circular> { it.number in analyzingNumbers }.thenByDescending { it.number })
             val pendingCount = pending.size
-            if (pendingCount > 0) item(key = "analysis-disclosure") {
+            if (pendingCount > 0) item(key = "analysis-disclosure", contentType = "disclosure") {
                 circolareplus.design.CircularAnalysisDisclosure(pending)
             }
             if (filteredCirculars.isEmpty() && pendingCount == 0) {
-                item {
+                item(key = "empty", contentType = "empty") {
                     AilaEmptyState(
                         title = if (circulars.isEmpty()) "Nessuna circolare" else "Nessun risultato",
                         message = when {
@@ -115,13 +122,13 @@ fun CircularsScreen(
             }
             // La chiave e' il numero: quando arriva una circolare nuova le altre restano dove
             // sono invece di essere ridisegnate per posizione (e di perdere lo stato).
-            itemsIndexed(filteredCirculars, key = { _, circ -> circ.number }) { index, circ ->
+            itemsIndexed(filteredCirculars, key = { _, circ -> circ.number }, contentType = { _, _ -> "circular" }) { index, circ ->
                 val classification = if (aiEnabled) classifications[circ.number] else null
                 CircularListItem(
                     circular = circ,
                     aiEnabled = aiEnabled,
                     classification = classification,
-                    isAnalyzing = circ.number in analyzingNumbers,
+                    isAnalyzing = circ.number in analyzingSet,
                     onClick = { onSelectCircular(circ) },
                     modifier = Modifier.ailaAppear(index).then(
                         if (circ.number == selectedNumber) Modifier.border(
@@ -253,7 +260,12 @@ fun CircularListItem(
                             .background(if (AppTheme.isDarkMode) Color(0x1F000000) else Color(0x33FFFFFF))
                     ) { summaryContent() }
                 } else {
-                    AilaCard(containerColor = AppTheme.TintSlate) { summaryContent() }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(AppTheme.SmallElementRadius + 4.dp))
+                            .background(AppTheme.TintSlate)
+                    ) { summaryContent() }
                 }
             }
         }

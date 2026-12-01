@@ -1177,13 +1177,10 @@ fun MainAppShell(
     // dello storico invece di aggiungerne una a ogni domanda.
     var assistantConversationId by rememberSaveable { mutableStateOf("c${currentTimeMillis()}") }
     val assistantAttachments = remember { mutableStateMapOf<String,List<AssistantAttachedFile>>() }
+    val initialAssistantConversations = remember { AppContainer.settings.listAssistantConversations() }
     val assistantMessages = remember {
         mutableStateListOf<AssistantMessage>().also { list ->
-            // Quando il sistema uccide il processo, l'id della conversazione torna (e'
-            // `rememberSaveable`) ma i messaggi no: si ripescano dall'archivio locale. Senza
-            // questo, la prima domanda dopo il ripristino salverebbe la conversazione con quel
-            // vecchio id tenendo solo se stessa, cancellando il resto del filo.
-            AppContainer.settings.listAssistantConversations()
+            initialAssistantConversations
                 .firstOrNull { it.id == assistantConversationId }
                 ?.let { list.addAll(it.messages) }
         }
@@ -1228,7 +1225,7 @@ fun MainAppShell(
     var assistantIncognito by rememberSaveable { mutableStateOf(false) }
     var assistantFinishedToast by remember { mutableStateOf<AssistantConversation?>(null) }
     var assistantConversations by remember {
-        mutableStateOf(AppContainer.settings.listAssistantConversations())
+        mutableStateOf(initialAssistantConversations)
     }
     var recentSearches by remember { mutableStateOf(AppContainer.settings.recentSearches) }
 
@@ -1933,7 +1930,8 @@ fun MainAppShell(
         val shouldLoadProposals = selectedTab == MainTab.CLASS ||
             (selectedTab == MainTab.HOME && proposals.isEmpty() && !isProposalsLoading)
         if (shouldLoadProposals) {
-            isProposalsLoading = true
+            // Spinner solo alla prima lettura: le ricariche silenziose non devono far ricomporre l'intera shell.
+            if (!proposalsLoadedOnce) isProposalsLoading = true
             proposalsError = null
             try {
                 // Le due richieste sono indipendenti, e prima partivano in sequenza: il tempo di
@@ -2172,7 +2170,30 @@ fun MainAppShell(
         }
         serverAnalysesCursor = sync.cursor
         serverSyncInfo = sync.copy(analyses = emptyList())
-        sync.analyses.forEach { adoptServerAnalysis(it) }
+        if (sync.analyses.isNotEmpty()) {
+            // Applica tutto in memoria e persiste su disco in una singola scrittura off-Main
+            // (prima si leggeva/decodificava/riordinava/riscriveva il JSON di 100 analisi per ogni elemento).
+            val toPersist = mutableListOf<CircularAiClassification>()
+            for (incoming in sync.analyses) {
+                val number = incoming.circularNumber
+                val current = classifications[number]
+                if (current != null && current.tier > incoming.tier) continue
+                if (current != incoming) {
+                    classifications[number] = incoming
+                    toPersist += incoming
+                }
+                awaitingServer -= number
+                val runningTier = inFlightTier[number]
+                if (runningTier != null && incoming.tier >= runningTier) {
+                    analysisJobs[number]?.cancel()
+                }
+            }
+            if (toPersist.isNotEmpty()) {
+                withContext(Dispatchers.Default) {
+                    AppContainer.settings.mergeClassifications(toPersist)
+                }
+            }
+        }
         // Se il server ha smesso di provarci (o non ha piu' la chiave), le circolari lunghe in
         // attesa tornano all'AI del telefono: si possono analizzare col tasto "Analizza".
         val now = currentTimeMillis()
@@ -2328,7 +2349,7 @@ fun MainAppShell(
 
     LaunchedEffect(isInPollsScreen, pollsRefreshTrigger, briefPollId) {
         if (isInPollsScreen) {
-            isPollLoading = true
+            if (!pollsLoadedOnce) isPollLoading = true
             pollError = null
             try {
                 val polls = StartupPrefetch.take<List<circolareplus.data.remote.dto.PollSummaryDto>>("polls")
@@ -2337,16 +2358,8 @@ fun MainAppShell(
 
                 // Notifica per nuovo sondaggio pubblicato
                 val publishedPolls = polls.filter { it.isPublished }
-                // Un sondaggio con le assegnazioni già calcolate (tutti hanno inviato, l'algoritmo
-                // è già girato lato server) è chiuso: deve sparire da "Sondaggio" e restare visibile
-                // solo nello Storico, altrimenti resterebbe "aperto" all'infinito anche a risultato
-                // già pronto.
-                // Anche quelli chiusi in anticipo dal Rappresentante ("Chiudi" = calcolo forzato):
-                // prima restavano "aperti" perché non avevano tutti gli invii.
                 val openPolls = publishedPolls.filterNot { it.isCalculated }
                 if (publishedPolls.isNotEmpty()) {
-                    // Si confrontano le date di creazione (stesso formato del server, ordinabili come
-                    // testo). Prima la data si confrontava con l'id dell'ultimo visto, un UUID.
                     val newest = publishedPolls.maxOf { it.createdAt }
                     val lastSeen = AppContainer.settings.lastSeenPollCreatedAt
                     if (lastSeen.isBlank()) {
@@ -2375,10 +2388,8 @@ fun MainAppShell(
                     currentPoll = null
                     pollProgress = null
                 }
-                submittedPollIds = polls
-                    .filter { AppContainer.settings.isPollSubmitted(it.id) }
-                    .map { it.id }
-                    .toSet()
+                val savedSubmitted = AppContainer.settings.getSubmittedPollIds()
+                submittedPollIds = polls.map { it.id }.filterTo(mutableSetOf()) { it in savedSubmitted }
                 pollsLoadedOnce = true
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -2389,34 +2400,29 @@ fun MainAppShell(
         }
     }
 
-    // Sul web ogni lettura (rete, JSON, ricomposizione della lista) gira sul thread che disegna e
-    // ogni 3 s si sentiva come un singhiozzo; push e rientro in primo piano aggiornano comunque
-    // subito (DataRefreshEvents), quindi qui basta un giro piu' lento.
-    val livePollIntervalMs = if (AppTheme.liteEffects) 8_000L else 3_000L
-    // Tempo quasi reale per sondaggi e bacheca: finche' si e' nella tab (e l'app e' in primo piano)
-    // le liste si rileggono ogni pochi secondi, e subito quando arriva un push o l'app torna
-    // davanti. Prima si caricavano solo entrando nella tab: un voto, un invio o una proposta dei
-    // compagni comparivano solo uscendo e rientrando. Il caricamento e' silenzioso (lo spinner
-    // vale solo alla prima lettura), quindi le card non lampeggiano.
-    LaunchedEffect(isInPollsScreen, user.id) {
+    // Push e rientro in primo piano aggiornano subito tramite DataRefreshEvents; il polling di
+    // sicurezza gira ogni 10-12s solo sulla sezione effettivamente aperta (prima girava ogni 3s
+    // su tutte le sezioni insieme, causando micro-freeze continui su dispositivi di fascia media).
+    val livePollIntervalMs = if (AppTheme.liteEffects) 12_000L else 10_000L
+    LaunchedEffect(isInPollsScreen, pollsSection, user.id) {
         if (!isInPollsScreen) return@LaunchedEffect
         while (isActive) {
             delay(livePollIntervalMs)
             circolareplus.platform.awaitForeground()
+            if (pollsSection == 1) {
+                rankingRefreshTrigger++
+                continue
+            }
             try {
                 val polls = AppContainer.pollsRepository.listPolls()
                 val target = polls.firstOrNull { it.id == briefPollId && it.isPublished && !it.isCalculated }
                     ?: polls.filter { it.isPublished }.firstOrNull { !it.isCalculated }
                     ?: polls.firstOrNull { !it.isCalculated }
                 if (target?.id != currentPoll?.id) {
-                    // Sondaggio nuovo, chiuso o eliminato: rilettura completa.
                     pollsRefreshTrigger++
                 } else {
                     allPolls = polls
                     if (target != null) {
-                        // Solo l'avanzamento della classe (e le date, se cambiate): i voti locali non
-                        // si toccano, altrimenti la selezione tornerebbe indietro mentre si vota
-                        // (vedi onCastVote).
                         val loaded = AppContainer.pollsRepository.getPollWithProgress(target.id)
                         pollProgress = loaded.progress
                         val shape = { slots: List<circolareplus.data.remote.dto.PollSlotDto> ->
@@ -2433,11 +2439,10 @@ fun MainAppShell(
             } catch (e: Exception) {
                 // Rete assente: si riprova al giro dopo, senza mostrare errori per una lettura in sottofondo.
             }
-            rankingRefreshTrigger++
         }
     }
-    LaunchedEffect(selectedTab, user.id) {
-        if (selectedTab != MainTab.CLASS) return@LaunchedEffect
+    LaunchedEffect(selectedTab, classSection, user.id) {
+        if (selectedTab != MainTab.CLASS || classSection != ClassSection.BOARD) return@LaunchedEffect
         while (isActive) {
             delay(livePollIntervalMs)
             circolareplus.platform.awaitForeground()
@@ -2454,15 +2459,8 @@ fun MainAppShell(
         }
     }
 
-    // Espande/carica i risultati (assegnazioni) di un sondaggio dello storico: li calcola al volo
-    // con l'algoritmo già esistente (`assignments/run`) invece di richiedere un passaggio separato.
-    // Scaricati appena si apre la tab Sondaggi, non solo passando a "Ordinamento": prima il primo
-    // passaggio mostrava la rotellina finche' la lista non arrivava (il "micro periodo di attesa").
-    // Tornando su "Ordinamento" si ricarica in silenzio, con i dati gia' a schermo.
-    LaunchedEffect(isInPollsScreen, pollsSection, rankingRefreshTrigger) {
+    LaunchedEffect(isInPollsScreen, rankingRefreshTrigger) {
         if (isInPollsScreen) {
-            // Lo spinner solo alla prima lettura: dopo un invio o una chiusura si ricarica in
-            // silenzio, senza far sparire le card sotto il dito.
             isRankingLoading = !rankingLoadedOnce
             rankingError = null
             try {
@@ -2486,10 +2484,6 @@ fun MainAppShell(
             isLoadingPollResults = true
             pollResultsError = null
             try {
-                // Nello storico ci sono solo sondaggi già calcolati: basta rileggere le
-                // assegnazioni. Prima si rifaceva girare l'algoritmo a ogni apertura, che
-                // riassegnava i bonus sacrificio ogni volta e falliva (409) sui sondaggi chiusi
-                // in anticipo senza tutti gli invii.
                 pollAssignments = AppContainer.pollsRepository.getAssignments(pollId).assignments
             } catch (e: Exception) {
                 pollResultsError = "Impossibile calcolare i risultati: ${e.message}"
@@ -2502,6 +2496,9 @@ fun MainAppShell(
     LaunchedEffect(isInClassRosterScreen, showClassManagement, classRosterRetry, user.id, isRepresentative) {
         if (!isInClassRosterScreen) return@LaunchedEffect
         val managing = isRepresentative && showClassManagement
+        if (!managing && classDirectory.isEmpty() && classmates.isNotEmpty()) {
+            classDirectory = classmates
+        }
         val hasCachedData = if (managing) classRosterEntries.isNotEmpty() else classDirectory.isNotEmpty()
         if (!hasCachedData) {
             isClassRosterLoading = true
@@ -2510,17 +2507,25 @@ fun MainAppShell(
         classRosterActionError = null
         try {
             if (managing) {
-                classRosterEntries = AppContainer.ratingsRepository.listRatings()
-                // Le valutazioni restano consultabili se il server non restituisce le coppie.
-                disciplinePairs = try {
-                    AppContainer.ratingsRepository.listDisciplinePairs()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    disciplinePairs
+                coroutineScope {
+                    val ratingsDeferred = async { AppContainer.ratingsRepository.listRatings() }
+                    val pairsDeferred = async {
+                        try {
+                            AppContainer.ratingsRepository.listDisciplinePairs()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            disciplinePairs
+                        }
+                    }
+                    classRosterEntries = ratingsDeferred.await()
+                    disciplinePairs = pairsDeferred.await()
                 }
             } else {
-                classDirectory = AppContainer.usersRepository.listStudents(offlineCopy = false)
+                val loaded = StartupPrefetch.take<List<User>>("students")
+                    ?: AppContainer.usersRepository.listStudents(offlineCopy = true)
+                classDirectory = loaded
+                if (classmates.isEmpty()) classmates = loaded
             }
             classRosterError = null
         } catch (e: CancellationException) {
@@ -3357,14 +3362,8 @@ fun MainAppShell(
                     // cambia uno dei due va cambiato anche qui.
                     else -> (if(AppTheme.isNothing) 72.dp else 64.dp) + AppTheme.Space12 * 2 + circolareplus.design.tabBarSystemInset()
                 }
-                // Tastiera aperta = il suo inset in basso e' > 0. (`isImeVisible` esiste solo su
-                // Android: su iOS non compilava.)
-                val imeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-                // Sorgente della sfocatura della barra (Liquid Glass): il contenuto delle tab.
-                // Sul web niente Haze: registra il contenuto delle tab in un livello a parte e lo
-                // sfoca a ogni fotogramma in cui qualcosa si muove (scorrimento compreso), su un
-                // solo thread. La barra ripiega sul velo traslucido (vedi tabBarSurface).
-                val hazeState = if (AppTheme.liteEffects) null else dev.chrisbanes.haze.rememberHazeState()
+                // Sorgente della sfocatura della barra (Liquid Glass): allocata solo in stile Glass.
+                val hazeState = if (AppTheme.liteEffects || !AppTheme.isGlass) null else dev.chrisbanes.haze.rememberHazeState()
                 Box(modifier = Modifier.weight(1f)) {
                 val profileUnread = NOTIFICATION_CATEGORY_PROFILE in unreadCategories
                 val profileEntry = remember(user.firstName, user.lastName, profileUnread) {
@@ -3473,7 +3472,10 @@ fun MainAppShell(
                     }
                     androidx.compose.foundation.pager.HorizontalPager(
                         state = tabPager,
-                        beyondViewportPageCount = 1,
+                        // 0 pagine pre-composte fuori schermo: quando si scorre in orizzontale Compose
+                        // compone subito la pagina adiacente, ma a riposo evita di tenere vive 3 tab
+                        // complete in parallelo (enorme risparmio su CPU/RAM di fascia media).
+                        beyondViewportPageCount = 0,
                         // Su tablet e iPad si cambia tab dalla barra laterale: lo scorrimento
                         // orizzontale lo prendono le pagine (il PDF accanto alla lista, le card).
                         userScrollEnabled = !useRail,
@@ -3584,10 +3586,12 @@ fun MainAppShell(
                     CompositionLocalProvider(LocalGlassPageMotion provides glassMotion) {
                     when (tab) {
                         MainTab.HOME -> {
+                            val homeSubjectColorsEnabled = remember(subjectColorsRevision) { AppContainer.settings.subjectColorsEnabled }
+                            val homeSubjectColorOverrides = remember(subjectColorsRevision) { AppContainer.settings.subjectColorOverrides }
                             HomeScreen(
                                 subjectColorsRevision = subjectColorsRevision,
-                                subjectColorsEnabled = run { subjectColorsRevision; AppContainer.settings.subjectColorsEnabled },
-                                subjectColorOverrides = run { subjectColorsRevision; AppContainer.settings.subjectColorOverrides },
+                                subjectColorsEnabled = homeSubjectColorsEnabled,
+                                subjectColorOverrides = homeSubjectColorOverrides,
                                 studentFirstName = user.firstName,
                                 profileEntry = profileEntry,
                                 experience = acaExperience,
@@ -3700,6 +3704,9 @@ fun MainAppShell(
                             )
                         }
                         MainTab.CALENDAR -> {
+                            val calSubjectColorsEnabled = remember(subjectColorsRevision) { AppContainer.settings.subjectColorsEnabled }
+                            val calSubjectColorOverrides = remember(subjectColorsRevision) { AppContainer.settings.subjectColorOverrides }
+                            val calDaySelectorColorsEnabled = remember(subjectColorsRevision) { AppContainer.settings.daySelectorColorsEnabled }
                             LoadableContent(
                                 isLoading = isCalendarLoading,
                                 error = calendarError,
@@ -3708,9 +3715,9 @@ fun MainAppShell(
                                 CalendarScreen(
                                     events = calendarEvents,
                                     subjectColorsRevision = subjectColorsRevision,
-                                    subjectColorsEnabled = run { subjectColorsRevision; AppContainer.settings.subjectColorsEnabled },
-                                    subjectColorOverrides = run { subjectColorsRevision; AppContainer.settings.subjectColorOverrides },
-                                    daySelectorColorsEnabled = run { subjectColorsRevision; AppContainer.settings.daySelectorColorsEnabled },
+                                    subjectColorsEnabled = calSubjectColorsEnabled,
+                                    subjectColorOverrides = calSubjectColorOverrides,
+                                    daySelectorColorsEnabled = calDaySelectorColorsEnabled,
                                     classLabel = myClassLabel,
                                     onAddEventClick = {
                                         addEventInitialStep = EventCreationStep.MENU
@@ -3846,13 +3853,14 @@ fun MainAppShell(
                                                         generatedSeatMapProposals = emptyList()
                                                     }
                                                 },
-                                                onExportPdf = {
+                                                onExportPdfMode = { mode ->
                                                     coroutineScope.launch {
                                                         isExportingSeatMapPdf = true
                                                         try {
                                                             circolareplus.platform.exportSeatMapPdf(
                                                                 assignments = seatMapAssignments,
-                                                                studentsMap = memoizedStudentsMap
+                                                                studentsMap = memoizedStudentsMap,
+                                                                mode = mode
                                                             )
                                                         } catch (e: Exception) {
                                                             seatMapActionError = "Impossibile generare il PDF: ${e.message}"
@@ -4155,10 +4163,17 @@ fun MainAppShell(
                                             error = circularsError,
                                             onRetry = { circularsRefreshTrigger++ }
                                         ) {
+                                            val memoizedAnalyzingNumbers = remember(
+                                                inFlightClassification.size,
+                                                queuedClassification.size,
+                                                awaitingServer.size
+                                            ) {
+                                                (inFlightClassification + queuedClassification + awaitingServer).distinct()
+                                            }
                                             CircularsScreen(
                                                 circulars = circulars,
                                                 classifications = classifications,
-                                                analyzingNumbers = (inFlightClassification + queuedClassification + awaitingServer).distinct(),
+                                                analyzingNumbers = memoizedAnalyzingNumbers,
                                                 onSelectCircular = { openCircularInClass(it) },
                                                 selectedNumber = if (circularsPane) paneCircular?.number else null
                                             )
@@ -4197,8 +4212,12 @@ fun MainAppShell(
                                             error = proposalsError,
                                             onRetry = { reloadProposals() }
                                         ) {
+                                            val orderedProposals = remember(proposals, briefProposalId) {
+                                                if (briefProposalId == null) proposals
+                                                else proposals.sortedByDescending { it.id == briefProposalId }
+                                            }
                                             BoardScreen(
-                                                proposals = proposals.sortedByDescending { it.id == briefProposalId },
+                                                proposals = orderedProposals,
                                                 focusProposalId = briefProposalId,
                                                 currentUserId = user.id,
                                                 isRepresentative = isRepresentative,
@@ -4329,8 +4348,13 @@ fun MainAppShell(
                                         error = rankingError,
                                         onRetry = { rankingRefreshTrigger++ }
                                     ) {
+                                        val visibleRankingPolls = remember(rankingPolls, history, briefRankingId) {
+                                            val filtered = rankingPolls.filter { it.isClosed == history }
+                                            if (briefRankingId == null) filtered
+                                            else filtered.sortedByDescending { it.id == briefRankingId }
+                                        }
                                         RankingPollsScreen(
-                                            polls = rankingPolls.filter { it.isClosed == history }.sortedByDescending { it.id == briefRankingId },
+                                            polls = visibleRankingPolls,
                                             showingHistory = history,
                                             totalStudents = rankingTotalStudents,
                                             isRepresentative = isRepresentative,
@@ -4442,9 +4466,8 @@ fun MainAppShell(
                                             )
                                         }
                                     } else {
-                                        PollsScreen(
-                                            subjectName = poll.subject,
-                                            slots = poll.slots.map { s ->
+                                        val pollSlots = remember(poll) {
+                                            poll.slots.map { s ->
                                                 SlotUiItem(
                                                     slotId = s.id,
                                                     dateLabel = s.slotDate,
@@ -4453,7 +4476,11 @@ fun MainAppShell(
                                                     isMandatory = s.teacherMandatory,
                                                     currentVote = s.myVote?.let { InterrogationVoteType.fromScore(it) }
                                                 )
-                                            },
+                                            }
+                                        }
+                                        PollsScreen(
+                                            subjectName = poll.subject,
+                                            slots = pollSlots,
                                             sacrificeBonus = poll.mySacrificeBonus,
                                             usesGlobalAssignment = poll.assignmentAlgorithmVersion == "global-score-v1",
                                             canVote = poll.isTarget,
@@ -4594,27 +4621,15 @@ fun MainAppShell(
                         modifier = Modifier.align(Alignment.CenterStart)
                     )
                 }
-                if (!useRail) androidx.compose.animation.AnimatedVisibility(
-                    // Nascosta anche mentre si votano le preferenze sociali (vedi bottomBarPadding):
-                    // la schermata di voto deve usare tutto lo spazio in fondo, senza la pillola che
-                    // copre il pulsante "Salva preferenze".
-                    // Con "Riduci movimento" la barra compare e sparisce in dissolvenza, senza salire.
-                    visible = !imeVisible && !isVotingSocial && !timetableOverlayVisible,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                    // Con "Riduci movimento" la barra compare e sparisce in dissolvenza, senza salire.
-                    enter = if (AppTheme.reduceMotion) androidx.compose.animation.fadeIn(circolareplus.design.ailaFadeSpec())
-                        else androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(),
-                    exit = if (AppTheme.reduceMotion) androidx.compose.animation.fadeOut(circolareplus.design.ailaFadeSpec(circolareplus.design.AilaDuration.Quick))
-                        else androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut()
-                ) {
-                    FloatingTabBar(
-                        selectedTab = selectedTab,
-                        unreadTabs = unreadTabs,
-                        onSelect = { selectedTab = it },
-                        dragPosition = tabBarDrag,
-                        hazeState = hazeState
-                    )
-                }
+                if (!useRail) FloatingTabBarImeOverlay(
+                    hidden = isVotingSocial || timetableOverlayVisible,
+                    selectedTab = selectedTab,
+                    unreadTabs = unreadTabs,
+                    onSelect = { selectedTab = it },
+                    dragPosition = tabBarDrag,
+                    hazeState = hazeState,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
                 }
             }
         }
@@ -8311,6 +8326,40 @@ private fun UnreadTabIcon(hasUnread: Boolean, icon: @Composable () -> Unit) {
     }
 }
 
+/**
+ * Isola la lettura di `WindowInsets.ime` in un piccolo composable separato: in questo modo
+ * l'animazione di apertura/chiusura della tastiera non ricompone mai l'intera MainAppShell
+ * (e le schermate delle tab) a ogni singolo fotogramma.
+ */
+@Composable
+private fun FloatingTabBarImeOverlay(
+    hidden: Boolean,
+    selectedTab: MainTab,
+    unreadTabs: Set<MainTab>,
+    onSelect: (MainTab) -> Unit,
+    dragPosition: androidx.compose.runtime.State<Float?>,
+    hazeState: dev.chrisbanes.haze.HazeState?,
+    modifier: Modifier = Modifier
+) {
+    val imeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    androidx.compose.animation.AnimatedVisibility(
+        visible = !imeVisible && !hidden,
+        modifier = modifier,
+        enter = if (AppTheme.reduceMotion) androidx.compose.animation.fadeIn(circolareplus.design.ailaFadeSpec())
+            else androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(),
+        exit = if (AppTheme.reduceMotion) androidx.compose.animation.fadeOut(circolareplus.design.ailaFadeSpec(circolareplus.design.AilaDuration.Quick))
+            else androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut()
+    ) {
+        FloatingTabBar(
+            selectedTab = selectedTab,
+            unreadTabs = unreadTabs,
+            onSelect = onSelect,
+            dragPosition = dragPosition,
+            hazeState = hazeState
+        )
+    }
+}
+
 @Composable
 private fun FloatingTabBar(
     selectedTab: MainTab,
@@ -8398,9 +8447,8 @@ private fun Modifier.tabBarSurface(
                         tint = dev.chrisbanes.haze.HazeTint(
                             if (AppTheme.isDarkMode) Color(0x14202430) else Color(0x14FFFFFF)
                         ),
-                        // Sfocatura leggera: a 32dp la barra sembrava opaca;
-                        // cosi' il contenuto sotto si riconosce, semitrasparente.
-                        blurRadius = 18.dp,
+                        // Sfocatura leggera: 12dp tiene il vetro satinato trasparente riducendo il carico GPU su fascia media.
+                        blurRadius = 12.dp,
                         noiseFactor = 0f
                     )
                 ) else Modifier.background(

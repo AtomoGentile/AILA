@@ -30,6 +30,7 @@ private const val MAX_TEXT_PAGES = 300
 
 actual class PdfTextExtractor actual constructor() {
     actual suspend fun extractText(pdfBytes: ByteArray): String = withContext(Dispatchers.Default) {
+        circolareplus.platform.AndroidAppContext.getOrNull()?.let { PdfBoxInit.init(it) }
         try {
             PDDocument.load(pdfBytes).use { document ->
                 // In ordine di posizione sulla pagina, non di scrittura nel file: le tabelle fatte

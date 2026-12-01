@@ -37,7 +37,10 @@ import circolareplus.platform.readText
 import circolareplus.platform.writeText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+@PublishedApi internal val OFFLINE_NAME_REGEX = Regex("[^A-Za-z0-9]")
 
 /**
  * Eccezione applicativa per una risposta di errore del Worker (400/401/403/404/409/...).
@@ -135,6 +138,10 @@ class ApiClient(
     }.also { it.plugin(HttpSend).intercept { request -> try { execute(request) } catch (e: Error) { throw e.asNetworkFailure() } } }
 ) {
     @PublishedApi internal val client = engine
+    @PublishedApi internal val offlineWriteScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.Default
+    )
+    private var lastSyncWriteAt = 0L
 
     val baseUrl: String
         get() = settings.apiBaseUrlOverride.ifBlank { ApiConfig.DEFAULT_BASE_URL }
@@ -144,9 +151,11 @@ class ApiClient(
         // Il server non riconosce piu' la sessione (password cambiata su un altro telefono,
         // account eliminato, token scaduto): l'app torna al login invece di mostrare errori ovunque.
         // Solo se la richiesta usava la sessione in corso (non, per esempio, quella appena chiusa).
-        val current = settings.authToken
-        if (status.value == 401 && current.isNotBlank() && call.request.headers[HttpHeaders.Authorization] == "Bearer $current") {
-            SessionEvents.expired = true
+        if (status.value == 401) {
+            val current = settings.authToken
+            if (current.isNotBlank() && call.request.headers[HttpHeaders.Authorization] == "Bearer $current") {
+                SessionEvents.expired = true
+            }
         }
         if (!status.isSuccess()) {
             val errorMessage = try {
@@ -169,7 +178,7 @@ class ApiClient(
      */
     suspend inline fun <reified T> get(path: String, auth: Boolean = true, offlineCopy: Boolean = true): T {
         val text = fetchText(path, auth, offlineCopy)
-        return apiJson.decodeFromString(text)
+        return withContext(Dispatchers.Default) { apiJson.decodeFromString(text) }
     }
 
     /** Come [get] ma restituisce il testo grezzo (stessa copia offline). */
@@ -177,7 +186,7 @@ class ApiClient(
         fetchText(path, auth, offlineCopy)
 
     @PublishedApi internal fun offlineName(path: String, prefix: String): String {
-        val readable = path.replace(Regex("[^A-Za-z0-9]"), "_").take(80)
+        val readable = path.replace(OFFLINE_NAME_REGEX, "_").take(80)
         return "${prefix}_${readable}_${path.hashCode().toUInt().toString(16)}"
     }
 
@@ -196,8 +205,13 @@ class ApiClient(
             val text = response.parsedOrThrow()
             ConnectivityState.markOnline()
             if (offlineCopy) {
-                withContext(Dispatchers.Default) { OfflineStore.writeText(name, text) }
-                settings.lastOnlineSyncMillis = currentTimeMillis()
+                // Scrittura asincrona in background: non blocca la visualizzazione dei dati appena ricevuti.
+                offlineWriteScope.launch { OfflineStore.writeText(name, text) }
+                val now = currentTimeMillis()
+                if (now - lastSyncWriteAt >= 5_000L) {
+                    lastSyncWriteAt = now
+                    settings.lastOnlineSyncMillis = now
+                }
             }
             text
         } catch (e: CancellationException) {
@@ -239,7 +253,7 @@ class ApiClient(
                 setBody(body)
             }
         }
-        return apiJson.decodeFromString(text)
+        return withContext(Dispatchers.Default) { apiJson.decodeFromString(text) }
     }
 
     suspend inline fun <reified B, reified T> put(path: String, body: B, auth: Boolean = true): T {
@@ -250,7 +264,7 @@ class ApiClient(
                 setBody(body)
             }
         }
-        return apiJson.decodeFromString(text)
+        return withContext(Dispatchers.Default) { apiJson.decodeFromString(text) }
     }
 
     suspend inline fun <reified B, reified T> patch(path: String, body: B, auth: Boolean = true): T {
@@ -261,7 +275,7 @@ class ApiClient(
                 setBody(body)
             }
         }
-        return apiJson.decodeFromString(text)
+        return withContext(Dispatchers.Default) { apiJson.decodeFromString(text) }
     }
 
     /** Invio multipart (file + campi di testo), per i documenti della Gita. */
@@ -272,7 +286,7 @@ class ApiClient(
                 setBody(io.ktor.client.request.forms.MultiPartFormDataContent(parts))
             }
         }
-        return apiJson.decodeFromString(text)
+        return withContext(Dispatchers.Default) { apiJson.decodeFromString(text) }
     }
 
     suspend inline fun <reified T> delete(path: String, auth: Boolean = true): T {
@@ -281,7 +295,7 @@ class ApiClient(
                 if (auth) authHeader()
             }
         }
-        return apiJson.decodeFromString(text)
+        return withContext(Dispatchers.Default) { apiJson.decodeFromString(text) }
     }
 
     suspend inline fun <reified B, reified T> deleteWithBody(
@@ -298,7 +312,7 @@ class ApiClient(
                 setBody(body)
             }
         }
-        return apiJson.decodeFromString(text)
+        return withContext(Dispatchers.Default) { apiJson.decodeFromString(text) }
     }
 
     /**

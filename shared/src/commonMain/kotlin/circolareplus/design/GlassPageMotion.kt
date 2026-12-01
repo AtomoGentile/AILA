@@ -52,14 +52,16 @@ internal val LocalGlassPageMotion = compositionLocalOf<GlassPageMotion?> { null 
 @Composable
 internal fun Modifier.glassPageMotion(): Modifier {
     val motion = LocalGlassPageMotion.current ?: return this
-    val centerY = remember { mutableFloatStateOf(0f) }
+    // Plain array (non snapshot state): lo scroll verticale aggiorna centerY senza invalidare
+    // graphicsLayer su ogni card quando non c'e' nessuno swipe del pager in corso.
+    val centerY = remember { FloatArray(1) }
     val layoutSign = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
     return onGloballyPositioned {
-        centerY.floatValue = it.positionInRoot().y + it.size.height / 2f
+        centerY[0] = it.positionInRoot().y + it.size.height / 2f
     }.graphicsLayer {
         val frame = motion.frame()
         translationX = if (frame == null) 0f else {
-            val localProgress = motion.stagedProgress(frame, centerY.floatValue, size.height / 2f)
+            val localProgress = motion.stagedProgress(frame, centerY[0], size.height / 2f)
             val width = motion.width.floatValue
             // Il pager si muove già durante lo swipe. Compensiamo solo il ritardo della card.
             val offset = if (frame.followsPager) {

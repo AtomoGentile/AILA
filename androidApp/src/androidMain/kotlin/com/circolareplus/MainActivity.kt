@@ -43,9 +43,8 @@ class MainActivity : FragmentActivity() {
         // postSplashScreenTheme una volta che la prima frame è pronta.
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        // Richiesto una tantum da PdfBox-Android prima di qualsiasi estrazione testo PDF
-        // (classificazione AI delle circolari): carica le risorse font dagli assets del modulo.
-        PdfBoxInit.init(this)
+        // PdfBoxInit viene avviato in background da CircolarePlusApplication (e assicurato
+        // prima di ogni estrazione in PdfTextExtractor) per non rallentare il cold start.
 
         // Serve all'AI locale: da qui il codice condiviso legge la RAM del telefono, sa dove
         // salvare i modelli scaricati e costruisce il motore di inferenza. Va prima di

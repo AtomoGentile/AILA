@@ -132,25 +132,42 @@ fun SeatMapHistoryDialog(
                         AilaPrimaryButton(text = "Riprova", onClick = { refresh++ })
                     }
                     entry != null -> {
+                        var perspective by remember(entry.id) { mutableStateOf(circolareplus.platform.SeatMapPerspective.STUDENT) }
                         Text(
                             "Pubblicata il ${publicationLabel(entry.publishedAt)}",
                             modifier = Modifier.padding(horizontal = AppTheme.Space16, vertical = AppTheme.Space8),
                             color = AppTheme.TextMuted, style = MaterialTheme.typography.bodyMedium
                         )
-                        Surface(
-                            color = AppTheme.TintBlue,
-                            modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16)
-                        ) {
-                            Text("Lavagna e cattedra", modifier = Modifier.padding(AppTheme.Space12),
-                                color = AppTheme.TintBlueInk,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        AilaSegmentedTabs(
+                            labels = listOf("Vista studenti", "Vista prof"),
+                            selectedIndex = if (perspective == circolareplus.platform.SeatMapPerspective.TEACHER) 1 else 0,
+                            onSelect = { index ->
+                                perspective = if (index == 1) circolareplus.platform.SeatMapPerspective.TEACHER
+                                else circolareplus.platform.SeatMapPerspective.STUDENT
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = AppTheme.Space16)
+                        )
+                        val boardBanner: @Composable () -> Unit = {
+                            Surface(
+                                color = AppTheme.TintBlue,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = AppTheme.Space16, vertical = AppTheme.Space8)
+                            ) {
+                                Text(
+                                    if (perspective == circolareplus.platform.SeatMapPerspective.TEACHER) "Lavagna e cattedra · Vista prof" else "Lavagna e cattedra",
+                                    modifier = Modifier.padding(AppTheme.Space12),
+                                    color = AppTheme.TintBlueInk,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
                         }
-                        val (columns, cells) = remember(entry.id) { deskGridCells(entry.assignments) }
+                        if (perspective == circolareplus.platform.SeatMapPerspective.STUDENT) boardBanner()
+                        val (columns, cells) = remember(entry.id, perspective) { deskGridCells(entry.assignments, perspective) }
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(columns),
                             contentPadding = PaddingValues(AppTheme.Space16),
                             horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12),
-                            verticalArrangement = Arrangement.spacedBy(AppTheme.Space12)
+                            verticalArrangement = Arrangement.spacedBy(AppTheme.Space12),
+                            modifier = Modifier.weight(1f)
                         ) {
                             items(cells.size) { index ->
                                 val desk = cells[index]?.value
@@ -161,6 +178,7 @@ fun SeatMapHistoryDialog(
                                 }
                             }
                         }
+                        if (perspective == circolareplus.platform.SeatMapPerspective.TEACHER) boardBanner()
                     }
                     else -> LazyColumn(
                         modifier = Modifier.fillMaxSize(),
