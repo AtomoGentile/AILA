@@ -24,18 +24,41 @@ import androidx.compose.ui.unit.dp
 import circolareplus.algorithms.DeskAssignment
 import circolareplus.domain.model.User
 import circolareplus.design.*
+import circolareplus.platform.SeatMapPerspective
 
 @Composable
 internal fun NothingSeatMapContent(assignments: List<DeskAssignment>, studentsMap: Map<String,User>,
     focusedStudentId: String?, representative: Boolean, generating: Boolean,
     onManage: ()->Unit, controls: @Composable ()->Unit,
-    modifier: Modifier=Modifier) {
+    modifier: Modifier=Modifier,
+    perspective: SeatMapPerspective = SeatMapPerspective.STUDENT,
+    onPerspectiveChange: (SeatMapPerspective) -> Unit = {}) {
     var detail by remember {mutableStateOf<DeskAssignment?>(null)}
-    val cells=remember(assignments) {deskGridCells(assignments)}
+    val cells=remember(assignments, perspective) {deskGridCells(assignments, perspective)}
+    val boardBanner: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.weight(1f).height(1.dp).background(AppTheme.Hairline))
+            Text(
+                if (perspective == SeatMapPerspective.TEACHER) "LAVAGNA E CATTEDRA · PROF" else "LAVAGNA E CATTEDRA",
+                style=MaterialTheme.typography.labelSmall,color=AppTheme.TextMuted
+            )
+            Box(Modifier.weight(1f).height(1.dp).background(AppTheme.Hairline))
+        }
+    }
     Column(modifier.fillMaxWidth()) {
         controls()
         Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Text(if(generating) "Ricerca in corso…" else "${assignments.count {!it.isVacantDesk}} banchi",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,color=AppTheme.TextMuted)
+            if (assignments.isNotEmpty()) {
+                AilaTextButton(onClick = {
+                    onPerspectiveChange(
+                        if (perspective == SeatMapPerspective.TEACHER) SeatMapPerspective.STUDENT
+                        else SeatMapPerspective.TEACHER
+                    )
+                }) {
+                    Text(if (perspective == SeatMapPerspective.TEACHER) "Vista studenti" else "Vista prof")
+                }
+            }
             if(representative) AilaTextButton(onManage) {Text("Gestione")}
         }
         if(assignments.isEmpty()) {
@@ -43,12 +66,11 @@ internal fun NothingSeatMapContent(assignments: List<DeskAssignment>, studentsMa
                 AilaEmptyState("Nessuna mappa pubblicata",if(representative) "Apri Gestione per raccogliere le preferenze e preparare la disposizione." else "La disposizione comparirà qui dopo la pubblicazione.")
             }
         } else {
-            Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.weight(1f).height(1.dp).background(AppTheme.Hairline))
-                Text("LAVAGNA E CATTEDRA",style=MaterialTheme.typography.labelSmall,color=AppTheme.TextMuted)
-                Box(Modifier.weight(1f).height(1.dp).background(AppTheme.Hairline))
-            }
-            Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal=20.dp).padding(bottom=16.dp+LocalBottomBarPadding.current)) {
+            if (perspective == SeatMapPerspective.STUDENT) boardBanner()
+            Box(
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal=20.dp)
+                    .padding(bottom = if (perspective == SeatMapPerspective.TEACHER) 0.dp else 16.dp + LocalBottomBarPadding.current)
+            ) {
                 val columns=cells.first.coerceAtLeast(1)
                 Box(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)).background(AppTheme.TrackFill)
                     .verticalScroll(rememberScrollState())) {
@@ -72,6 +94,11 @@ internal fun NothingSeatMapContent(assignments: List<DeskAssignment>, studentsMa
                             }
                         }
                     }
+                }
+            }
+            if (perspective == SeatMapPerspective.TEACHER) {
+                Box(Modifier.padding(bottom = 12.dp + LocalBottomBarPadding.current)) {
+                    boardBanner()
                 }
             }
         }

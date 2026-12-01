@@ -27,7 +27,9 @@ fun AilaFilterBar(
     val measurer=rememberTextMeasurer()
     val density=LocalDensity.current
     val style=MaterialTheme.typography.labelLarge.copy(fontWeight=FontWeight.Bold)
-    val textWidth=labels.maxOf { measurer.measure(it,style=style).size.width }
+    val textWidth = androidx.compose.runtime.remember(labels, style, density) {
+        labels.maxOf { measurer.measure(it, style = style).size.width }
+    }
     val minimum=with(density) { textWidth.toDp() } + 32.dp + if(dots.any { it!=null }) 20.dp else 0.dp
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val columns=when {

@@ -19,6 +19,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -222,31 +223,31 @@ internal fun assistantSurfacePalette(): AssistantSurfacePalette {
 internal fun Modifier.assistantNeuralBackdrop(palette: AssistantSurfacePalette, prominent: Boolean): Modifier =
     this
         .background(palette.canvasBg)
-        .drawBehind {
-            if (palette.glowPrimary == Color.Transparent) return@drawBehind
+        .drawWithCache {
+            if (palette.glowPrimary == Color.Transparent) {
+                return@drawWithCache onDrawBehind {}
+            }
             val factor = if (prominent) 1f else 0.35f
             val mainCenter = Offset(size.width * 0.52f, size.height * 0.68f)
             val mainRadius = size.maxDimension * 0.62f
-            drawRect(
-                brush = Brush.radialGradient(
-                    0f to palette.glowPrimary.copy(alpha = palette.glowPrimary.alpha * factor),
-                    0.55f to palette.glowSecondary.copy(alpha = palette.glowSecondary.alpha * factor * 0.7f),
-                    1f to Color.Transparent,
-                    center = mainCenter,
-                    radius = mainRadius
-                )
+            val mainBrush = Brush.radialGradient(
+                0f to palette.glowPrimary.copy(alpha = palette.glowPrimary.alpha * factor),
+                0.55f to palette.glowSecondary.copy(alpha = palette.glowSecondary.alpha * factor * 0.7f),
+                1f to Color.Transparent,
+                center = mainCenter,
+                radius = mainRadius
             )
-            if (prominent) {
-                val topCenter = Offset(size.width * 0.18f, size.height * 0.18f)
-                val topRadius = size.maxDimension * 0.42f
-                drawRect(
-                    brush = Brush.radialGradient(
-                        0f to palette.glowSecondary.copy(alpha = palette.glowSecondary.alpha * 0.55f),
-                        1f to Color.Transparent,
-                        center = topCenter,
-                        radius = topRadius
-                    )
+            val topBrush = if (prominent) {
+                Brush.radialGradient(
+                    0f to palette.glowSecondary.copy(alpha = palette.glowSecondary.alpha * 0.55f),
+                    1f to Color.Transparent,
+                    center = Offset(size.width * 0.18f, size.height * 0.18f),
+                    radius = size.maxDimension * 0.42f
                 )
+            } else null
+            onDrawBehind {
+                drawRect(brush = mainBrush)
+                if (topBrush != null) drawRect(brush = topBrush)
             }
         }
 

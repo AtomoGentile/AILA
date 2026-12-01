@@ -146,9 +146,11 @@ object OfflineSync {
                 .map { api.offlineName("/api/circulars/pdf/$it", "b") }
         }.toSet()
         try {
-            circolareplus.platform.OfflineStore.list()
-                .filter { it.startsWith("b_") && it !in keepPdfs }
-                .forEach { circolareplus.platform.OfflineStore.delete(it) }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                circolareplus.platform.OfflineStore.list()
+                    .filter { it.startsWith("b_") && it !in keepPdfs }
+                    .forEach { circolareplus.platform.OfflineStore.delete(it) }
+            }
         } catch (e: Exception) {
             // Pulizia facoltativa: meglio un file in piu' che un errore.
         }

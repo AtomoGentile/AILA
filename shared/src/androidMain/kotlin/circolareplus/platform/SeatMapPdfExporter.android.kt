@@ -33,12 +33,13 @@ private const val MARGIN = 36f
  */
 actual suspend fun exportSeatMapPdf(
     assignments: List<DeskAssignment>,
-    studentsMap: Map<String, User>
+    studentsMap: Map<String, User>,
+    mode: SeatMapPdfMode
 ) {
     val context = AndroidAppContext.require()
 
     val file = withContext(Dispatchers.IO) {
-        renderSeatMapPdf(assignments, studentsMap)
+        renderSeatMapPdf(assignments, studentsMap, mode)
     }
 
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -56,32 +57,68 @@ actual suspend fun exportSeatMapPdf(
     context.startActivity(chooser)
 }
 
-private fun renderSeatMapPdf(assignments: List<DeskAssignment>, studentsMap: Map<String, User>): File {
+private fun renderSeatMapPdf(
+    assignments: List<DeskAssignment>,
+    studentsMap: Map<String, User>,
+    mode: SeatMapPdfMode
+): File {
     val document = PdfDocument()
-    val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
-    val page = document.startPage(pageInfo)
-    val canvas = page.canvas
-
-    drawSeatMapPage(canvas, assignments, studentsMap)
-
-    document.finishPage(page)
+    val perspectives = when (mode) {
+        SeatMapPdfMode.STUDENT -> listOf(SeatMapPerspective.STUDENT)
+        SeatMapPdfMode.TEACHER -> listOf(SeatMapPerspective.TEACHER)
+        SeatMapPdfMode.BOTH -> listOf(SeatMapPerspective.STUDENT, SeatMapPerspective.TEACHER)
+    }
+    perspectives.forEachIndexed { pageIndex, perspective ->
+        val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageIndex + 1).create()
+        val page = document.startPage(pageInfo)
+        drawSeatMapPage(page.canvas, assignments, studentsMap, perspective)
+        document.finishPage(page)
+    }
 
     val exportsDir = File(AndroidAppContext.require().cacheDir, "exports").apply { mkdirs() }
-    val file = File(exportsDir, "mappa_posti_${System.currentTimeMillis()}.pdf")
+    val suffix = when (mode) {
+        SeatMapPdfMode.STUDENT -> ""
+        SeatMapPdfMode.TEACHER -> "_prof"
+        SeatMapPdfMode.BOTH -> "_studenti_e_prof"
+    }
+    val file = File(exportsDir, "mappa_posti${suffix}_${System.currentTimeMillis()}.pdf")
     FileOutputStream(file).use { document.writeTo(it) }
     document.close()
     return file
 }
 
+private const val BOARD_HEIGHT = 26f
+private const val BOARD_GAP = 20f
+
 /** Shared drawing entry point for PDF output and print-layout regression rendering. */
-internal fun drawSeatMapPage(canvas: Canvas, assignments: List<DeskAssignment>, studentsMap: Map<String, User>) {
-    val y = drawHeader(canvas)
+internal fun drawSeatMapPage(
+    canvas: Canvas,
+    assignments: List<DeskAssignment>,
+    studentsMap: Map<String, User>,
+    perspective: SeatMapPerspective = SeatMapPerspective.STUDENT
+) {
+    val contentTop = drawHeader(canvas, perspective)
 
     val columns = ((assignments.maxOfOrNull { it.column } ?: 0) + 1).coerceAtLeast(1)
     val rows = ((assignments.maxOfOrNull { it.row } ?: 0) + 1).coerceAtLeast(1)
-    drawDesks(canvas, assignments, studentsMap, columns, rows, top = y)
+    if (perspective == SeatMapPerspective.TEACHER) {
+        val gridBottom = drawDesks(
+            canvas, assignments, studentsMap, columns, rows,
+            top = contentTop,
+            bottomLimit = PAGE_HEIGHT - MARGIN - BOARD_HEIGHT - BOARD_GAP,
+            perspective = perspective
+        )
+        drawBoardBar(canvas, y = gridBottom + 16f)
+    } else {
+        drawBoardBar(canvas, y = contentTop)
+        drawDesks(
+            canvas, assignments, studentsMap, columns, rows,
+            top = contentTop + BOARD_HEIGHT + BOARD_GAP,
+            bottomLimit = PAGE_HEIGHT - MARGIN,
+            perspective = perspective
+        )
+    }
     drawFooter(canvas)
-
 }
 
 // Palette allineata al design system AILA (vedi AppTheme.kt: PrimaryBlue, HeroGradient*, TextDark/Muted, Hairline).
@@ -95,8 +132,8 @@ private const val COLOR_BADGE_TINT = "#EFF3FF"
 private const val COLOR_ZEBRA_TINT = "#F8FAFF"
 private const val COLOR_SHADOW = "#14000000" // nero all'8% di alpha, per un'ombra morbida
 
-/** Titolo + data + barra "Lavagna & Cattedra". Restituisce la coordinata Y da cui continuare a disegnare. */
-private fun drawHeader(canvas: Canvas): Float {
+/** Titolo + data + linea d'accento. Restituisce la coordinata Y da cui iniziare il contenuto. */
+private fun drawHeader(canvas: Canvas, perspective: SeatMapPerspective): Float {
     val titlePaint = Paint().apply {
         color = Color.parseColor(COLOR_TEXT_DARK)
         textSize = 21f
@@ -113,7 +150,35 @@ private fun drawHeader(canvas: Canvas): Float {
     val titleBaseline = MARGIN - titlePaint.fontMetrics.ascent
     canvas.drawText("Mappa Posti", MARGIN, titleBaseline, titlePaint)
     val subtitleBaseline = titleBaseline + titlePaint.fontMetrics.descent + 8f - subtitlePaint.fontMetrics.ascent
-    canvas.drawText("Generata il ${currentDateLabel()}", MARGIN, subtitleBaseline, subtitlePaint)
+    val subtitle = if (perspective == SeatMapPerspective.TEACHER) {
+        "Generata il ${currentDateLabel()} · Vista prof (dalla cattedra)"
+    } else {
+        "Generata il ${currentDateLabel()} · Vista studenti"
+    }
+    canvas.drawText(subtitle, MARGIN, subtitleBaseline, subtitlePaint)
+
+    // Badge orientamento a destra della testata, utile quando si stampano entrambi i fogli.
+    val pillLabel = if (perspective == SeatMapPerspective.TEACHER) "VISTA PROF" else "VISTA STUDENTI"
+    val pillTextPaint = Paint().apply {
+        color = Color.parseColor(COLOR_PRIMARY_BLUE)
+        textSize = 9.5f
+        isFakeBoldText = true
+        isAntiAlias = true
+        textAlign = Paint.Align.CENTER
+        letterSpacing = 0.04f
+    }
+    val pillWidth = pillTextPaint.measureText(pillLabel) + 20f
+    val pillHeight = 20f
+    val pillRect = RectF(
+        PAGE_WIDTH - MARGIN - pillWidth,
+        MARGIN + 4f,
+        PAGE_WIDTH - MARGIN,
+        MARGIN + 4f + pillHeight
+    )
+    val pillBgPaint = Paint().apply { color = Color.parseColor(COLOR_BADGE_TINT); isAntiAlias = true }
+    canvas.drawRoundRect(pillRect, 10f, 10f, pillBgPaint)
+    canvas.drawText(pillLabel, pillRect.centerX(), pillRect.centerY() + 3.5f, pillTextPaint)
+
     var y = subtitleBaseline + subtitlePaint.fontMetrics.descent + 14f
 
     // Sottile linea d'accento sfumata sotto al titolo, per legare la testata al resto del
@@ -129,11 +194,12 @@ private fun drawHeader(canvas: Canvas): Float {
     canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 2f, rulePaint)
     y += 18f
 
-    // Barra "Lavagna & Cattedra": stesso gradiente blu-indaco dell'header dell'app (HeroGradient),
-    // con un'ombra morbida sotto per staccarla dalla pagina invece del semplice riempimento piatto
-    // di prima.
-    val boardHeight = 26f
-    val boardRect = RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + boardHeight)
+    return y
+}
+
+/** Barra "Lavagna & Cattedra" posizionabile in alto (vista studenti) o in basso (vista prof). */
+private fun drawBoardBar(canvas: Canvas, y: Float) {
+    val boardRect = RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + BOARD_HEIGHT)
     val shadowPaint = Paint().apply { color = Color.parseColor(COLOR_SHADOW); isAntiAlias = true }
     canvas.drawRoundRect(
         RectF(boardRect.left, boardRect.top + 2f, boardRect.right, boardRect.bottom + 2f),
@@ -157,9 +223,6 @@ private fun drawHeader(canvas: Canvas): Float {
         letterSpacing = 0.05f
     }
     canvas.drawText("LAVAGNA & CATTEDRA", PAGE_WIDTH / 2f, boardRect.centerY() + 4f, boardTextPaint)
-    y += boardHeight + 20f
-
-    return y
 }
 
 private fun drawDesks(
@@ -168,16 +231,18 @@ private fun drawDesks(
     studentsMap: Map<String, User>,
     columns: Int,
     rows: Int,
-    top: Float
-) {
+    top: Float,
+    bottomLimit: Float,
+    perspective: SeatMapPerspective
+): Float {
     val gutter = 8f
     val gridWidth = PAGE_WIDTH - 2 * MARGIN
     val deskWidth = (gridWidth - gutter * (columns - 1)) / columns
 
     // L'altezza del banco si adatta allo spazio verticale rimasto sulla pagina, invece di essere
     // fissa: con poche righe resta comoda da leggere, con una classe numerosa si stringe quanto
-    // basta a restare su un'unica pagina (niente paginazione: fuori scopo per questa funzione).
-    val availableHeight = PAGE_HEIGHT - top - MARGIN
+    // basta a restare su un'unica pagina.
+    val availableHeight = bottomLimit - top
     val deskHeight = ((availableHeight - gutter * (rows - 1)) / rows).coerceIn(26f, 54f)
 
     val byPosition = assignments.associateBy { it.row to it.column }
@@ -207,6 +272,7 @@ private fun drawDesks(
         textAlign = Paint.Align.CENTER
     }
 
+    val isTeacher = perspective == SeatMapPerspective.TEACHER
     for (row in 0 until rows) {
         for (col in 0 until columns) {
             val desk = byPosition[row to col] ?: continue
@@ -216,8 +282,10 @@ private fun drawDesks(
             // vuoti), quindi i banchi occupati restano alle coordinate in cui sono e il vuoto
             // lascia solo un buco bianco nella griglia.
             if (desk.isVacantDesk) continue
-            val left = MARGIN + col * (deskWidth + gutter)
-            val top2 = top + row * (deskHeight + gutter)
+            val displayRow = if (isTeacher) (rows - 1) - row else row
+            val displayCol = if (isTeacher) (columns - 1) - col else col
+            val left = MARGIN + displayCol * (deskWidth + gutter)
+            val top2 = top + displayRow * (deskHeight + gutter)
             val rect = RectF(left, top2, left + deskWidth, top2 + deskHeight)
 
             // Ombra morbida sotto la card, per staccarla dalla pagina invece di un bordo secco.
@@ -225,7 +293,7 @@ private fun drawDesks(
                 RectF(rect.left, rect.top + 1.5f, rect.right, rect.bottom + 1.5f),
                 6f, 6f, shadowPaint
             )
-            canvas.drawRoundRect(rect, 6f, 6f, if (row % 2 == 0) boxPaint else zebraPaint)
+            canvas.drawRoundRect(rect, 6f, 6f, if (displayRow % 2 == 0) boxPaint else zebraPaint)
             canvas.drawRoundRect(rect, 6f, 6f, borderPaint)
 
             // Etichetta di posizione come piccola pill in alto, invece del testo grigio nudo:
@@ -255,6 +323,7 @@ private fun drawDesks(
             }
         }
     }
+    return top + rows * deskHeight + (rows - 1).coerceAtLeast(0) * gutter
 }
 
 /** Riga di firma in fondo alla pagina, per chiudere il documento in modo un po' più curato. */

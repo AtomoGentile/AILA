@@ -61,11 +61,32 @@ class SeatMapPdfShareBridgeImpl: SeatMapPdfShareBridge {
         ctx.restoreGState()
     }
 
-    /// Ritorna nil se lo share sheet e' stato presentato, altrimenti il motivo del fallimento.
-    func presentSeatMapPdf(className: String, generatedOnLabel: String, desks: [SeatMapPdfDesk]) -> String? {
-        let data = renderPdf(desks: desks)
+    private let boardHeight: CGFloat = 26
+    private let boardGap: CGFloat = 20
 
-        let fileName = "mappa_posti_\(Int(Date().timeIntervalSince1970)).pdf"
+    /// Ritorna nil se lo share sheet e' stato presentato, altrimenti il motivo del fallimento.
+    func presentSeatMapPdf(
+        className: String,
+        generatedOnLabel: String,
+        desks: [SeatMapPdfDesk],
+        includeStudentPage: Bool,
+        includeTeacherPage: Bool
+    ) -> String? {
+        let data = renderPdf(
+            desks: desks,
+            includeStudentPage: includeStudentPage,
+            includeTeacherPage: includeTeacherPage
+        )
+
+        let suffix: String
+        if includeStudentPage && includeTeacherPage {
+            suffix = "_studenti_e_prof"
+        } else if includeTeacherPage {
+            suffix = "_prof"
+        } else {
+            suffix = ""
+        }
+        let fileName = "mappa_posti\(suffix)_\(Int(Date().timeIntervalSince1970)).pdf"
         let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
 
         do {
@@ -80,15 +101,44 @@ class SeatMapPdfShareBridgeImpl: SeatMapPdfShareBridge {
 
     // MARK: - Disegno PDF
 
-    private func renderPdf(desks: [SeatMapPdfDesk]) -> Data {
+    private func renderPdf(
+        desks: [SeatMapPdfDesk],
+        includeStudentPage: Bool,
+        includeTeacherPage: Bool
+    ) -> Data {
         let pageRect = CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight)
         let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
 
+        var pages: [Bool] = []
+        if includeStudentPage { pages.append(false) }
+        if includeTeacherPage { pages.append(true) }
+        if pages.isEmpty { pages.append(false) }
+
         return renderer.pdfData { context in
-            context.beginPage()
-            let top = drawHeader(in: context.cgContext)
-            drawDesks(desks, in: context.cgContext, top: top)
-            drawFooter(in: context.cgContext)
+            for teacherView in pages {
+                context.beginPage()
+                let contentTop = drawHeader(teacherView: teacherView, in: context.cgContext)
+                if teacherView {
+                    let gridBottom = drawDesks(
+                        desks,
+                        in: context.cgContext,
+                        top: contentTop,
+                        bottomLimit: pageHeight - margin - boardHeight - boardGap,
+                        teacherView: true
+                    )
+                    drawBoardBar(y: gridBottom + 16, in: context.cgContext)
+                } else {
+                    drawBoardBar(y: contentTop, in: context.cgContext)
+                    _ = drawDesks(
+                        desks,
+                        in: context.cgContext,
+                        top: contentTop + boardHeight + boardGap,
+                        bottomLimit: pageHeight - margin,
+                        teacherView: false
+                    )
+                }
+                drawFooter(in: context.cgContext)
+            }
         }
     }
 
@@ -113,8 +163,8 @@ class SeatMapPdfShareBridgeImpl: SeatMapPdfShareBridge {
         )
     }
 
-    /// Titolo + data + barra "Lavagna & Cattedra". Restituisce la coordinata Y da cui continuare a disegnare.
-    private func drawHeader(in ctx: CGContext) -> CGFloat {
+    /// Titolo + data + badge orientamento + linea d'accento. Restituisce la coordinata Y da cui iniziare il contenuto.
+    private func drawHeader(teacherView: Bool, in ctx: CGContext) -> CGFloat {
         let dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "dd/MM/yyyy"
         let dateLabel = dateFormatter.string(from: Date())
@@ -129,21 +179,40 @@ class SeatMapPdfShareBridgeImpl: SeatMapPdfShareBridge {
         ]
 
         let title = "Mappa Posti" as NSString
-        let subtitle = "Generata il \(dateLabel)" as NSString
+        let subtitleText = teacherView
+            ? "Generata il \(dateLabel) · Vista prof (dalla cattedra)"
+            : "Generata il \(dateLabel) · Vista studenti"
+        let subtitle = subtitleText as NSString
         title.draw(at: CGPoint(x: margin, y: margin), withAttributes: titleAttributes)
         let subtitleTop = margin + title.size(withAttributes: titleAttributes).height + 8
         subtitle.draw(at: CGPoint(x: margin, y: subtitleTop), withAttributes: subtitleAttributes)
+
+        let pillText = (teacherView ? "VISTA PROF" : "VISTA STUDENTI") as NSString
+        let pillAttributes: [NSAttributedString.Key: Any] = [
+            .font: UIFont.boldSystemFont(ofSize: 9.5),
+            .foregroundColor: colorPrimaryBlue,
+            .kern: 0.4
+        ]
+        let pillTextSize = pillText.size(withAttributes: pillAttributes)
+        let pillWidth = pillTextSize.width + 20
+        let pillHeight: CGFloat = 20
+        let pillRect = CGRect(x: pageWidth - margin - pillWidth, y: margin + 4, width: pillWidth, height: pillHeight)
+        colorBadgeTint.setFill()
+        UIBezierPath(roundedRect: pillRect, cornerRadius: 10).fill()
+        pillText.draw(
+            at: CGPoint(x: pillRect.midX - pillTextSize.width / 2, y: pillRect.midY - pillTextSize.height / 2),
+            withAttributes: pillAttributes
+        )
+
         var y = subtitleTop + subtitle.size(withAttributes: subtitleAttributes).height + 14
 
-        // Sottile linea d'accento sfumata sotto al titolo, per legare la testata al resto del
-        // design system senza appesantire (stessa coppia di colori del gradiente hero dell'app).
         let ruleRect = CGRect(x: margin, y: y, width: pageWidth - 2 * margin, height: 2)
         fillRoundedGradient(ruleRect, cornerRadius: 0, in: ctx)
         y += 18
+        return y
+    }
 
-        // Barra "Lavagna & Cattedra": stesso gradiente blu-indaco dell'header dell'app, con
-        // un'ombra morbida sotto per staccarla dalla pagina invece del riempimento piatto di prima.
-        let boardHeight: CGFloat = 26
+    private func drawBoardBar(y: CGFloat, in ctx: CGContext) {
         let boardRect = CGRect(x: margin, y: y, width: pageWidth - 2 * margin, height: boardHeight)
 
         let shadowRect = boardRect.offsetBy(dx: 0, dy: 2)
@@ -164,13 +233,16 @@ class SeatMapPdfShareBridgeImpl: SeatMapPdfShareBridge {
             y: boardRect.midY - boardTextSize.height / 2
         )
         (boardText as NSString).draw(at: boardTextPoint, withAttributes: boardTextAttributes)
-
-        y += boardHeight + 20
-        return y
     }
 
-    private func drawDesks(_ desks: [SeatMapPdfDesk], in ctx: CGContext, top: CGFloat) {
-        guard !desks.isEmpty else { return }
+    private func drawDesks(
+        _ desks: [SeatMapPdfDesk],
+        in ctx: CGContext,
+        top: CGFloat,
+        bottomLimit: CGFloat,
+        teacherView: Bool
+    ) -> CGFloat {
+        guard !desks.isEmpty else { return top }
 
         // Come su Android: la griglia e' larga quanto la colonna piu' a destra + 1 e alta quanto la
         // fila piu' in fondo + 1, e ogni banco va nella sua cella (row/column reali, non l'indice
@@ -185,7 +257,7 @@ class SeatMapPdfShareBridgeImpl: SeatMapPdfShareBridge {
         // L'altezza del banco si adatta allo spazio verticale rimasto sulla pagina, come
         // nell'implementazione Android: con poche righe resta comoda da leggere, con una classe
         // numerosa si stringe quanto basta a restare su un'unica pagina.
-        let availableHeight = pageHeight - top - margin
+        let availableHeight = bottomLimit - top
         let rawHeight = (availableHeight - gutter * CGFloat(max(rows - 1, 0))) / CGFloat(rows)
         let deskHeight = min(max(rawHeight, 26), 54)
 
@@ -200,15 +272,13 @@ class SeatMapPdfShareBridgeImpl: SeatMapPdfShareBridge {
         ]
 
         for desk in desks {
-            // v1.1.6: banco vuoto della disposizione completa (nessun occupante, `names` vuoto:
-            // lato Kotlin listOfNotNull di tre nil). NON si disegna né box né etichetta — ma le
-            // colonne/righe/dimensioni sopra restano calcolate su TUTTI i desks, quindi i banchi
-            // occupati non si spostano e il vuoto lascia solo un buco bianco nella griglia.
             if desk.names.isEmpty { continue }
             let row = max(Int(desk.row), 0)
             let col = max(Int(desk.column), 0)
-            let left = margin + CGFloat(col) * (deskWidth + gutter)
-            let boxTop = top + CGFloat(row) * (deskHeight + gutter)
+            let displayRow = teacherView ? (rows - 1) - row : row
+            let displayCol = teacherView ? (columns - 1) - col : col
+            let left = margin + CGFloat(displayCol) * (deskWidth + gutter)
+            let boxTop = top + CGFloat(displayRow) * (deskHeight + gutter)
             let rect = CGRect(x: left, y: boxTop, width: deskWidth, height: deskHeight)
 
             // Ombra morbida sotto la card, per staccarla dalla pagina invece di un bordo secco.
@@ -217,7 +287,7 @@ class SeatMapPdfShareBridgeImpl: SeatMapPdfShareBridge {
             UIBezierPath(roundedRect: shadowRect, cornerRadius: 6).fill()
 
             let boxPath = UIBezierPath(roundedRect: rect, cornerRadius: 6)
-            (row % 2 == 0 ? UIColor.white : colorZebraTint).setFill()
+            (displayRow % 2 == 0 ? UIColor.white : colorZebraTint).setFill()
             boxPath.fill()
             colorHairline.setStroke()
             boxPath.lineWidth = 1
@@ -250,6 +320,7 @@ class SeatMapPdfShareBridgeImpl: SeatMapPdfShareBridge {
                 nameY += lineHeight
             }
         }
+        return top + CGFloat(rows) * deskHeight + CGFloat(max(rows - 1, 0)) * gutter
     }
 
     private func drawCentered(_ text: String, in rect: CGRect, atY y: CGFloat, attributes: [NSAttributedString.Key: Any]) {

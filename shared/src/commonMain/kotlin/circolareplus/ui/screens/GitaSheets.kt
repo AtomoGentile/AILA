@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -820,17 +821,30 @@ internal fun CircularPicker(
     busy: Boolean, onLoadMore: () -> Unit, hasMore: Boolean = true, onPick: (Int) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    val matches = circulars.filter { query.isBlank() || it.title.contains(query, true) || it.number.toString().contains(query.trim()) }
-    // Un solo scorrimento, quello del foglio: evita il taglio fisso della lista sotto la ricerca.
+    val matches = remember(circulars, query) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) circulars
+        else circulars.filter { it.title.contains(trimmed, ignoreCase = true) || it.number.toString().contains(trimmed) }
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AppTheme.Space16)) {
         AilaPillTextField(value = query, onValueChange = { query = it }, placeholder = "Cerca per titolo o numero")
         error?.let { Text(it, color = AppTheme.TintRedInk) }
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AppTheme.Space12)) {
-            matches.forEach { circular ->
-                AilaCard {
-                    AilaListRow(title = "Circolare n. ${circular.number}", subtitle = circular.title,
-                        tint = AppTheme.SecondaryContainer, onClick = { if (!busy) onPick(circular.number) },
-                        icon = { AppIcons.Document(modifier = Modifier.size(20.dp), color = AppTheme.OnSecondaryContainer) })
+        if (matches.isNotEmpty()) {
+            androidx.compose.foundation.lazy.LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(AppTheme.Space12)
+            ) {
+                items(matches.size, key = { matches[it].number }, contentType = { "circular" }) { index ->
+                    val circular = matches[index]
+                    AilaCard {
+                        AilaListRow(
+                            title = "Circolare n. ${circular.number}",
+                            subtitle = circular.title,
+                            tint = AppTheme.SecondaryContainer,
+                            onClick = { if (!busy) onPick(circular.number) },
+                            icon = { AppIcons.Document(modifier = Modifier.size(20.dp), color = AppTheme.OnSecondaryContainer) }
+                        )
+                    }
                 }
             }
         }

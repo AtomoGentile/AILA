@@ -93,17 +93,21 @@ class GitaRepository(
     /** Nuovo documento: estrae il testo dal PDF e lo invia insieme al file. */
     suspend fun addDocument(title: String, category: GitaCategory, fileName: String, pdf: ByteArray, note: String?) {
         val text = pdfTextExtractor.extractText(pdf)
-        val parts = documentParts(title, category, fileName, pdf, text, note)
+        val parts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            documentParts(title, category, fileName, pdf, text, note)
+        }
         api.postMultipart<GitaCreatedDto>(scoped("/api/gita/items"), parts)
     }
 
     /** Sostituisce un documento: la versione precedente resta nello storico. */
     suspend fun replaceDocument(itemId: String, fileName: String, pdf: ByteArray, note: String?) {
         val text = pdfTextExtractor.extractText(pdf)
-        val parts = formData {
-            appendFile(fileName, pdf)
-            append("text", text)
-            if (!note.isNullOrBlank()) append("note", note)
+        val parts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            formData {
+                appendFile(fileName, pdf)
+                append("text", text)
+                if (!note.isNullOrBlank()) append("note", note)
+            }
         }
         api.postMultipart<GitaVersionCreatedDto>("/api/gita/items/$itemId/versions", parts)
     }

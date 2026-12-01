@@ -72,6 +72,8 @@ import circolareplus.design.ailaGlassBackdrop
 import circolareplus.design.appSafeDrawingPadding
 import circolareplus.domain.model.User
 import circolareplus.domain.model.PublishedSeatMap
+import circolareplus.platform.SeatMapPdfMode
+import circolareplus.platform.SeatMapPerspective
 import kotlinx.coroutines.launch
 
 @Composable
@@ -98,6 +100,7 @@ fun SeatMapScreen(
     onPublishedHistoryChanged: (List<PublishedSeatMap>) -> Unit = {},
     isExportingPdf: Boolean = false,
     onExportPdf: () -> Unit = {},
+    onExportPdfMode: ((SeatMapPdfMode) -> Unit)? = null,
     loadPublishedHistory: suspend () -> List<PublishedSeatMap> = { emptyList() },
     /** Proposte in calcolo: il pulsante mostra l'attesa e non si puo' ripremere. */
     isGeneratingProposals: Boolean = false,
@@ -111,6 +114,8 @@ fun SeatMapScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showHistory by remember { mutableStateOf(false) }
     var showManagement by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var perspective by remember { mutableStateOf(SeatMapPerspective.STUDENT) }
     LaunchedEffect(showManagement, generatedProposalsReady) {
         if (generatedProposalsReady && !showManagement) onShowGeneratedProposals()
     }
@@ -123,11 +128,21 @@ fun SeatMapScreen(
         onHistoryChanged = onPublishedHistoryChanged,
         onDismiss = { showHistory = false }
     )
+    if (showExportDialog && onExportPdfMode != null) {
+        SeatMapPdfExportDialog(
+            currentPerspective = perspective,
+            onSelect = { mode ->
+                showExportDialog = false
+                onExportPdfMode(mode)
+            },
+            onDismiss = { showExportDialog = false }
+        )
+    }
     // Chi evidenziare nella mappa: "Il mio posto" o il compagno cercato. Prima il tasto era solo
     // un'icona di localizzazione (sembrava chiedere il GPS) e la ricerca non faceva nulla.
     var focusedStudentId by remember { mutableStateOf<String?>(null) }
     val gridState = rememberLazyGridState()
-    val (deskColumns, deskCells) = remember(assignments) { deskGridCells(assignments) }
+    val (deskColumns, deskCells) = remember(assignments, perspective) { deskGridCells(assignments, perspective) }
     val coroutineScope = rememberCoroutineScope()
 
     // Il compagno cercato: basta l'inizio del nome o del cognome (maiuscole indifferenti).
@@ -149,13 +164,14 @@ fun SeatMapScreen(
             it.studentAId == highlightedId || it.studentBId == highlightedId || it.studentCId == highlightedId
         }
     }
-    // I banchi sono gli ultimi elementi della griglia: l'indice assoluto si ricava dal totale.
+    // L'indice assoluto del banco nella griglia tiene conto della barra cattedra (in fondo nella vista prof).
     fun scrollToDesk(deskIndex: Int) {
         if (deskIndex < 0 || AppTheme.isNothing) return
         coroutineScope.launch {
             val total = gridState.layoutInfo.totalItemsCount
+            val trailingItems = if (perspective == SeatMapPerspective.TEACHER && assignments.isNotEmpty()) 1 else 0
             val cellIndex = deskCells.indexOfFirst { it?.index == deskIndex }.coerceAtLeast(0)
-            val target = (total - deskCells.size + cellIndex).coerceAtLeast(0)
+            val target = (total - trailingItems - deskCells.size + cellIndex).coerceAtLeast(0)
             gridState.animateScrollToItem(target)
         }
     }
@@ -202,7 +218,9 @@ fun SeatMapScreen(
                     if (assignments.isNotEmpty()) {
                         AilaIconButton(
                             contentDescription = if (isExportingPdf) "Sto generando il PDF" else "Esporta la mappa in PDF",
-                            onClick = onExportPdf,
+                            onClick = {
+                                if (onExportPdfMode != null) showExportDialog = true else onExportPdf()
+                            },
                             enabled = !isExportingPdf
                         ) { tint ->
                             AppIcons.Download(modifier = Modifier.size(19.dp), color = tint)
@@ -534,6 +552,22 @@ fun SeatMapScreen(
         val controlsPanel: @Composable () -> Unit = {
             AilaCard(modifier = Modifier.ailaAppear(0)) {
                 searchOrVote()
+                if (assignments.isNotEmpty()) {
+                    AilaSegmentedTabs(
+                        labels = listOf("Vista studenti", "Vista prof"),
+                        selectedIndex = if (perspective == SeatMapPerspective.TEACHER) 1 else 0,
+                        onSelect = { index ->
+                            perspective = if (index == 1) SeatMapPerspective.TEACHER else SeatMapPerspective.STUDENT
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = AppTheme.Space16,
+                                end = AppTheme.Space16,
+                                bottom = if (isRepresentative) AppTheme.Space8 else AppTheme.Space16
+                            )
+                    )
+                }
                 if (isRepresentative) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = AppTheme.Space16),
@@ -545,8 +579,18 @@ fun SeatMapScreen(
             }
         }
         if (AppTheme.isNothing) {
-            NothingSeatMapContent(assignments, studentsMap, highlightedId, isRepresentative, isGeneratingProposals,
-                { showManagement = true }, searchOrVote, Modifier.weight(1f))
+            NothingSeatMapContent(
+                assignments = assignments,
+                studentsMap = studentsMap,
+                focusedStudentId = highlightedId,
+                representative = isRepresentative,
+                generating = isGeneratingProposals,
+                onManage = { showManagement = true },
+                controls = searchOrVote,
+                perspective = perspective,
+                onPerspectiveChange = { perspective = it },
+                modifier = Modifier.weight(1f)
+            )
         } else {
         // Tablet e iPad larghi: ricerca e pannello del Rappresentante in una colonna a sinistra,
         // la mappa dell'aula a destra, sempre in vista mentre si regolano i pesi o si cerca.
@@ -597,23 +641,27 @@ fun SeatMapScreen(
             fullRow { controlsPanel() }
         }
 
-        // Cattedra & Lavagna
-        fullRow {
+        val boardBanner: @Composable () -> Unit = {
             Box(
                 modifier = Modifier
                     .ailaAppear(2)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(AppTheme.SmallElementRadius))
-                    .communitySurface(RoundedCornerShape(AppTheme.SmallElementRadius),MaterialTheme.colorScheme.secondary)
+                    .communitySurface(RoundedCornerShape(AppTheme.SmallElementRadius), MaterialTheme.colorScheme.secondary)
                     .padding(vertical = AppTheme.Space16),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Lavagna e cattedra",
+                    text = if (perspective == SeatMapPerspective.TEACHER) "Lavagna e cattedra · Vista prof" else "Lavagna e cattedra",
                     style = MaterialTheme.typography.labelMedium,
                     color = AppTheme.TextDark
                 )
             }
+        }
+
+        // Cattedra & Lavagna: in alto nella vista studenti, in fondo nella vista prof (ruotata di 180°).
+        if (perspective == SeatMapPerspective.STUDENT || assignments.isEmpty()) {
+            fullRow { boardBanner() }
         }
 
         // Banchi. Se non c'è ancora nessuna disposizione pubblicata la griglia restava
@@ -653,6 +701,10 @@ fun SeatMapScreen(
                 } else {
                     Spacer(modifier = Modifier)
                 }
+            }
+
+            if (perspective == SeatMapPerspective.TEACHER && assignments.isNotEmpty()) {
+                fullRow { boardBanner() }
             }
         }
         }
@@ -1264,4 +1316,78 @@ private fun SeatMapRotationSettings(
             }
         }
     }
+}
+
+@Composable
+private fun SeatMapPdfExportDialog(
+    currentPerspective: SeatMapPerspective,
+    onSelect: (SeatMapPdfMode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    circolareplus.design.AilaAlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Esporta mappa in PDF",
+                style = MaterialTheme.typography.titleLarge,
+                color = AppTheme.TextDark
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
+                Text(
+                    text = "Scegli il punto di vista del foglio da generare:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AppTheme.TextMuted
+                )
+                val options = listOf(
+                    Triple(
+                        SeatMapPdfMode.STUDENT,
+                        "Vista studenti",
+                        "Lavagna e cattedra in alto (come in aula)"
+                    ),
+                    Triple(
+                        SeatMapPdfMode.TEACHER,
+                        "Vista prof (cattedra)",
+                        "Invertita di 180°, lavagna e cattedra in basso"
+                    ),
+                    Triple(
+                        SeatMapPdfMode.BOTH,
+                        "Entrambe (2 pagine)",
+                        "Pagina 1 studenti · Pagina 2 prof"
+                    )
+                )
+                options.forEach { (mode, title, subtitle) ->
+                    val highlighted = (mode == SeatMapPdfMode.STUDENT && currentPerspective == SeatMapPerspective.STUDENT) ||
+                        (mode == SeatMapPdfMode.TEACHER && currentPerspective == SeatMapPerspective.TEACHER)
+                    AilaCard(
+                        onClick = { onSelect(mode) },
+                        containerColor = if (highlighted) AppTheme.TintBlue else AppTheme.CardSurface
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = AppTheme.Space16, vertical = AppTheme.Space12),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (highlighted) AppTheme.TintBlueInk else AppTheme.TextDark
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppTheme.TextMuted
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            AilaTextButton(onClick = onDismiss) { Text("Annulla") }
+        }
+    )
 }

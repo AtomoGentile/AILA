@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -488,13 +489,20 @@ fun AilaIconTile(
     modifier: Modifier = Modifier,
     icon: @Composable () -> Unit
 ) {
-    // Material Expressive: il contenitore dell'icona e' una forma "cookie" a 9 lobi, come nelle
-    // liste di Android 16. Glass: quadrato arrotondato (le icone delle Impostazioni di iOS).
+    // Material Expressive: forma "cookie" a 9 lobi disegnata con drawWithCache (evita il
+    // clip non-convesso via stencil mask di HWUI su ogni riga di lista durante lo scroll).
+    val bgModifier = when {
+        AppTheme.isNothing -> Modifier.clip(CircleShape).background(tint)
+        AppTheme.isGlass -> Modifier.clip(RoundedCornerShape(size / 3)).background(tint)
+        else -> Modifier.drawWithCache {
+            val cookiePath = buildAilaCookiePath(this.size, lobes = 9, depth = 0.09f)
+            onDrawBehind { drawPath(cookiePath, tint) }
+        }
+    }
     Box(
         modifier = modifier
             .size(size)
-            .clip(if (AppTheme.isNothing) CircleShape else if (AppTheme.isGlass) RoundedCornerShape(size / 3) else ailaCookieShape(9, 0.09f))
-            .background(tint),
+            .then(bgModifier),
         contentAlignment = Alignment.Center
     ) {
         icon()
@@ -1209,11 +1217,12 @@ fun AilaAssistantBadge(
     text: String,
     modifier: Modifier = Modifier,
     tint: Color = AppTheme.TintViolet,
-    ink: Color = AppTheme.TintVioletInk
+    ink: Color = AppTheme.TintVioletInk,
+    animate: Boolean = false
 ) {
-    // Il respiro non finisce mai: ogni badge visibile (ce n'e' uno per card) teneva il disegno a
-    // 60 fotogrammi al secondo per sempre. Sul web, o con "Riduci movimento", resta fermo.
-    val still = AppTheme.liteEffects || AppTheme.reduceMotion
+    // Nelle liste scorrevoli (Circolari, ecc.) resta fermo: 4-6 badge pulsanti in parallelo
+    // tenevano il RenderThread a 60-120fps continui anche a schermo fermo.
+    val still = !animate || AppTheme.liteEffects || AppTheme.reduceMotion
     var pulse by remember { mutableStateOf(false) }
     if (!still) {
         LaunchedEffect(Unit) {
@@ -1223,8 +1232,8 @@ fun AilaAssistantBadge(
             }
         }
     }
-    val alpha = animateFloatAsState(
-        targetValue = if (still || pulse) 1f else 0.55f,
+    val alpha = if (still) null else animateFloatAsState(
+        targetValue = if (pulse) 1f else 0.55f,
         animationSpec = tween(1400),
         label = "aiBadgePulse"
     )
@@ -1240,8 +1249,7 @@ fun AilaAssistantBadge(
     ) {
         AilaAssistantMark(
             size = 13.dp,
-            // Letta nel livello grafico: cambiare l'opacita' non ricompone piu' il badge.
-            modifier = Modifier.graphicsLayer { this.alpha = alpha.value },
+            modifier = if (alpha != null) Modifier.graphicsLayer { this.alpha = alpha.value } else Modifier,
             brush = SolidColor(ink)
         )
         Spacer(modifier = Modifier.width(4.dp))

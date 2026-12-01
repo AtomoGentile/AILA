@@ -330,9 +330,12 @@ fun SettingsScreen(
                 Column {
                     AilaSectionTitle(text = "Uso offline")
                     Spacer(modifier = Modifier.height(AppTheme.Space12))
-                    // Letto una volta all'apertura (e dopo lo svuotamento), non a ogni ricomposizione:
-                    // e' un giro sul disco.
-                    var offlineBytes by remember { mutableStateOf(circolareplus.platform.OfflineStore.totalBytes()) }
+                    var offlineBytes by remember { mutableStateOf(0L) }
+                    LaunchedEffect(Unit) {
+                        offlineBytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            circolareplus.platform.OfflineStore.totalBytes()
+                        }
+                    }
                     var syncProgress by remember { mutableStateOf<Float?>(null) }
                     var syncMessage by remember { mutableStateOf<String?>(null) }
                     var lastFullSync by remember { mutableStateOf(circolareplus.data.AppContainer.settings.lastFullOfflineSyncMillis) }
@@ -376,7 +379,9 @@ fun SettingsScreen(
                                         scope.launch {
                                             val ok = circolareplus.data.OfflineSync.run { syncProgress = it }
                                             syncProgress = null
-                                            offlineBytes = circolareplus.platform.OfflineStore.totalBytes()
+                                            offlineBytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                                circolareplus.platform.OfflineStore.totalBytes()
+                                            }
                                             lastFullSync = circolareplus.data.AppContainer.settings.lastFullOfflineSyncMillis
                                             syncMessage = when {
                                                 ok -> "Fatto: l'app \u00e8 pronta per l'uso senza rete."
@@ -424,10 +429,14 @@ fun SettingsScreen(
                                     onDismiss = { confirmClearOffline = false },
                                     onConfirm = {
                                         confirmClearOffline = false
-                                        circolareplus.platform.OfflineStore.clear()
-                                        circolareplus.data.AppContainer.settings.lastFullOfflineSyncMillis = 0L
-                                        lastFullSync = 0L
-                                        offlineBytes = circolareplus.platform.OfflineStore.totalBytes()
+                                        scope.launch {
+                                            offlineBytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                                circolareplus.platform.OfflineStore.clear()
+                                                circolareplus.platform.OfflineStore.totalBytes()
+                                            }
+                                            circolareplus.data.AppContainer.settings.lastFullOfflineSyncMillis = 0L
+                                            lastFullSync = 0L
+                                        }
                                     },
                                     confirmLabel = "Svuota"
                                 )

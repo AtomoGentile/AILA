@@ -46,10 +46,12 @@ class PollsRepository(private val api: ApiClient) {
      */
     suspend fun getPollWithProgress(id: String): PollWithProgress {
         val raw = api.getText("/api/polls/$id")
-        return PollWithProgress(
-            detail = apiJson.decodeFromString(raw),
-            progress = apiJson.decodeFromString(raw)
-        )
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            PollWithProgress(
+                detail = apiJson.decodeFromString(raw),
+                progress = apiJson.decodeFromString(raw)
+            )
+        }
     }
 
     /**

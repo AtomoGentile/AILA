@@ -3,9 +3,13 @@ package circolareplus.platform
 import java.io.File
 
 actual object OfflineStore {
+    @Volatile
+    private var cachedDir: File? = null
+
     private fun dir(): File? {
+        cachedDir?.let { if (it.isDirectory) return it }
         val context = AndroidAppContext.getOrNull() ?: return null
-        return File(context.filesDir, "offline").apply { mkdirs() }
+        return File(context.filesDir, "offline").apply { mkdirs() }.also { cachedDir = it }
     }
 
     actual fun readBytes(name: String): ByteArray? = try {

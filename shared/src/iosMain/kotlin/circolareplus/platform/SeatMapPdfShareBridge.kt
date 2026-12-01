@@ -25,7 +25,13 @@ interface SeatMapPdfShareBridge {
      * lo trasforma in eccezione, cosi' l'utente vede "Impossibile generare il PDF" come su Android
      * invece di un pulsante che non fa nulla.
      */
-    fun presentSeatMapPdf(className: String, generatedOnLabel: String, desks: List<SeatMapPdfDesk>): String?
+    fun presentSeatMapPdf(
+        className: String,
+        generatedOnLabel: String,
+        desks: List<SeatMapPdfDesk>,
+        includeStudentPage: Boolean,
+        includeTeacherPage: Boolean
+    ): String?
 }
 
 /** Un solo bridge per tutta l'app, iniettato da Swift all'avvio. */

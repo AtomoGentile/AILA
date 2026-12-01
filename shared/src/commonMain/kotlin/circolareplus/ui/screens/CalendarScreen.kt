@@ -508,14 +508,18 @@ fun CalendarScreen(
                     .then(listPadding)
             ) {
                 monthSection()
-                Column(Modifier.fillMaxWidth().morphCollapse(progress)) {
-                    TimetableTimeline(classLabel, selectedDate, progress, subjectColorsEnabled, subjectColorOverrides)
+                if (progress > 0f) {
+                    Column(Modifier.fillMaxWidth().morphCollapse(progress)) {
+                        TimetableTimeline(classLabel, selectedDate, progress, subjectColorsEnabled, subjectColorOverrides)
+                    }
                 }
-                Column(Modifier.fillMaxWidth().morphCollapse(1f - progress)) {
-                    Spacer(modifier = Modifier.height(AppTheme.Space20))
-                    filtersSection()
-                    Spacer(modifier = Modifier.height(AppTheme.Space20))
-                    daySection()
+                if (progress < 1f) {
+                    Column(Modifier.fillMaxWidth().morphCollapse(1f - progress)) {
+                        Spacer(modifier = Modifier.height(AppTheme.Space20))
+                        filtersSection()
+                        Spacer(modifier = Modifier.height(AppTheme.Space20))
+                        daySection()
+                    }
                 }
             }
         }

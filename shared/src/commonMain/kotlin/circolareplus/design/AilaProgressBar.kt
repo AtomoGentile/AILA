@@ -58,20 +58,33 @@ fun AilaProgressBar(
     } else if (AppTheme.isGlass) {
         GlassProgressBar(progress = { animated.value }, color = color, modifier = modifier)
     } else {
-        WavyProgressBar(progress = { animated.value }, color = color, trackColor = trackColor, modifier = modifier)
+        WavyProgressBar(
+            progress = { animated.value },
+            isAnimatingWave = progress > 0f && progress < 1f && !AppTheme.reduceMotion,
+            color = color,
+            trackColor = trackColor,
+            modifier = modifier
+        )
     }
 }
 
 @Composable
-private fun WavyProgressBar(progress: () -> Float, color: Color, trackColor: Color, modifier: Modifier) {
-    val transition = rememberInfiniteTransition(label = "wavyProgress")
-    // L'onda scorre in avanti di una lunghezza d'onda al secondo.
-    val phase = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 1000, easing = LinearEasing)),
-        label = "wavePhase"
-    )
+private fun WavyProgressBar(
+    progress: () -> Float,
+    isAnimatingWave: Boolean,
+    color: Color,
+    trackColor: Color,
+    modifier: Modifier
+) {
+    val phase = if (isAnimatingWave) {
+        val transition = rememberInfiniteTransition(label = "wavyProgress")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(durationMillis = 1000, easing = LinearEasing)),
+            label = "wavePhase"
+        )
+    } else null
     val path = remember { Path() }
     Canvas(modifier = modifier.fillMaxWidth().height(14.dp)) {
         val stroke = 4.dp.toPx()
@@ -91,21 +104,25 @@ private fun WavyProgressBar(progress: () -> Float, color: Color, trackColor: Col
         }
         drawCircle(color, radius = stroke / 2f, center = Offset(size.width - stroke / 2f, cy))
 
-        // Parte completata: onda sinusoidale che scorre.
+        // Parte completata: onda sinusoidale che scorre (o linea dritta se ampiezza ~ 0).
         if (activeEnd > stroke) {
-            path.reset()
             val startX = stroke / 2f
             val endX = (activeEnd - stroke / 2f).coerceAtLeast(startX)
-            val shift = phase.value * wavelength
-            var x = startX
-            // La traccia progredisce da sinistra a destra; l'onda di Android deve accompagnare
-            // l'avanzamento nello stesso verso, non scorrere all'indietro sul tratto completato.
-            path.moveTo(x, cy + amplitude * sin(2f * PI.toFloat() * (x + shift) / wavelength))
-            while (x < endX) {
-                x = minOf(x + 2f, endX)
-                path.lineTo(x, cy + amplitude * sin(2f * PI.toFloat() * (x + shift) / wavelength))
+            if (amplitude < 0.25f) {
+                drawLine(color, Offset(startX, cy), Offset(endX, cy), strokeWidth = stroke, cap = StrokeCap.Round)
+            } else {
+                path.rewind()
+                val shift = (phase?.value ?: 0f) * wavelength
+                val step = 2.dp.toPx().coerceAtLeast(3f)
+                val freq = 2f * PI.toFloat() / wavelength
+                var x = startX
+                path.moveTo(x, cy + amplitude * sin(freq * (x + shift)))
+                while (x < endX) {
+                    x = minOf(x + step, endX)
+                    path.lineTo(x, cy + amplitude * sin(freq * (x + shift)))
+                }
+                drawPath(path, color, style = Stroke(width = stroke, cap = StrokeCap.Round))
             }
-            drawPath(path, color, style = Stroke(width = stroke, cap = StrokeCap.Round))
         }
     }
 }

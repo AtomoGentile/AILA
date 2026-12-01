@@ -96,7 +96,8 @@ fun SeatMapEditorScreen(
 ) {
     var selectedSeat by remember { mutableStateOf<EditableSeatRef?>(null) }
     var selectedDeskForMove by remember { mutableStateOf<Int?>(null) }
-    val (deskColumns, deskCells) = remember(assignments) { deskGridCells(assignments) }
+    var perspective by remember { mutableStateOf(circolareplus.platform.SeatMapPerspective.STUDENT) }
+    val (deskColumns, deskCells) = remember(assignments, perspective) { deskGridCells(assignments, perspective) }
     val gridState = rememberLazyGridState()
     val density = LocalDensity.current
     var screenOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -269,6 +270,16 @@ fun SeatMapEditorScreen(
                         modifier = Modifier.padding(top = AppTheme.Space8))
                 }
                 Spacer(modifier = Modifier.height(AppTheme.Space8))
+                circolareplus.design.AilaSegmentedTabs(
+                    labels = listOf("Vista studenti", "Vista prof"),
+                    selectedIndex = if (perspective == circolareplus.platform.SeatMapPerspective.TEACHER) 1 else 0,
+                    onSelect = { index ->
+                        perspective = if (index == 1) circolareplus.platform.SeatMapPerspective.TEACHER
+                        else circolareplus.platform.SeatMapPerspective.STUDENT
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(AppTheme.Space8))
                 AilaPrimaryButton(
                     text = "Pubblica questa disposizione",
                     onClick = onPublish,
@@ -277,6 +288,23 @@ fun SeatMapEditorScreen(
                 )
             }
         }
+
+        val boardIndicator: @Composable () -> Unit = {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = AppTheme.Space16, vertical = AppTheme.Space4),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppTheme.Space8)
+            ) {
+                HorizontalDivider(Modifier.weight(1f), color = AppTheme.Hairline)
+                Text(
+                    if (perspective == circolareplus.platform.SeatMapPerspective.TEACHER) "Lavagna e cattedra · Vista prof" else "Lavagna e cattedra",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AppTheme.TextMuted
+                )
+                HorizontalDivider(Modifier.weight(1f), color = AppTheme.Hairline)
+            }
+        }
+        if (perspective == circolareplus.platform.SeatMapPerspective.STUDENT) boardIndicator()
 
         LazyVerticalGrid(
             state = gridState,
@@ -289,7 +317,7 @@ fun SeatMapEditorScreen(
                 end = AppTheme.Space16,
                 bottom = AppTheme.Space32
             ),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.weight(1f).fillMaxWidth()
                 .onGloballyPositioned { gridBounds = DeskBounds(it.positionInRoot(), it.size) }
                 .seatMapDragInput(
                     origin = { gridBounds?.position ?: screenOrigin },
@@ -437,6 +465,7 @@ fun SeatMapEditorScreen(
                 }
             }
         }
+        if (perspective == circolareplus.platform.SeatMapPerspective.TEACHER) boardIndicator()
     }
     val source = draggingDeskIndex?.let { assignments.getOrNull(it) }
     val bounds = dragSourceBounds

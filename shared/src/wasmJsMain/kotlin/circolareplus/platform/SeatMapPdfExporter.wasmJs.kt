@@ -40,19 +40,40 @@ private const val MARGIN = 36f
 // si stampa bene, e la mappa e' pensata per essere appesa o inoltrata, non copiata.
 private const val RENDER_SCALE = 3
 
+private const val BOARD_HEIGHT = 26f
+private const val BOARD_GAP = 20f
+
 actual suspend fun exportSeatMapPdf(
     assignments: List<DeskAssignment>,
-    studentsMap: Map<String, User>
+    studentsMap: Map<String, User>,
+    mode: SeatMapPdfMode
 ) {
-    val bitmap = renderSeatMapPage(assignments, studentsMap)
-    val jpeg = Image.makeFromBitmap(bitmap.asSkiaBitmap()).encodeToData(EncodedImageFormat.JPEG, 92)?.bytes
-        ?: return
-    val pdf = wrapJpegInPdf(jpeg, bitmap.width, bitmap.height)
-    val name = "mappa_posti_${currentTimeMillis()}.pdf"
+    val perspectives = when (mode) {
+        SeatMapPdfMode.STUDENT -> listOf(SeatMapPerspective.STUDENT)
+        SeatMapPdfMode.TEACHER -> listOf(SeatMapPerspective.TEACHER)
+        SeatMapPdfMode.BOTH -> listOf(SeatMapPerspective.STUDENT, SeatMapPerspective.TEACHER)
+    }
+    val jpegs = perspectives.mapNotNull { perspective ->
+        val bitmap = renderSeatMapPage(assignments, studentsMap, perspective)
+        val bytes = Image.makeFromBitmap(bitmap.asSkiaBitmap()).encodeToData(EncodedImageFormat.JPEG, 92)?.bytes
+        bytes?.let { Triple(it, bitmap.width, bitmap.height) }
+    }
+    if (jpegs.isEmpty()) return
+    val pdf = wrapJpegsInPdf(jpegs)
+    val suffix = when (mode) {
+        SeatMapPdfMode.STUDENT -> ""
+        SeatMapPdfMode.TEACHER -> "_prof"
+        SeatMapPdfMode.BOTH -> "_studenti_e_prof"
+    }
+    val name = "mappa_posti${suffix}_${currentTimeMillis()}.pdf"
     shareOrDownload(Base64.encode(pdf), name, "Mappa Posti").await<JsAny?>()
 }
 
-private fun renderSeatMapPage(assignments: List<DeskAssignment>, studentsMap: Map<String, User>): ImageBitmap {
+private fun renderSeatMapPage(
+    assignments: List<DeskAssignment>,
+    studentsMap: Map<String, User>,
+    perspective: SeatMapPerspective
+): ImageBitmap {
     val bitmap = ImageBitmap(PAGE_WIDTH * RENDER_SCALE, PAGE_HEIGHT * RENDER_SCALE)
     // Densita' 1: 1 sp = 1 px nello spazio del foglio, poi tutto il disegno si ingrandisce di
     // RENDER_SCALE, cosi' i valori sono quelli (in punti) del codice Android.
@@ -64,10 +85,26 @@ private fun renderSeatMapPage(assignments: List<DeskAssignment>, studentsMap: Ma
     ) {
         drawRect(Color.White)
         scale(RENDER_SCALE.toFloat(), pivot = Offset.Zero) {
-            val y = drawHeader(measurer)
+            val contentTop = drawHeader(measurer, perspective)
             val columns = ((assignments.maxOfOrNull { it.column } ?: 0) + 1).coerceAtLeast(1)
             val rows = ((assignments.maxOfOrNull { it.row } ?: 0) + 1).coerceAtLeast(1)
-            drawDesks(measurer, assignments, studentsMap, columns, rows, top = y)
+            if (perspective == SeatMapPerspective.TEACHER) {
+                val gridBottom = drawDesks(
+                    measurer, assignments, studentsMap, columns, rows,
+                    top = contentTop,
+                    bottomLimit = PAGE_HEIGHT - MARGIN - BOARD_HEIGHT - BOARD_GAP,
+                    perspective = perspective
+                )
+                drawBoardBar(measurer, y = gridBottom + 16f)
+            } else {
+                drawBoardBar(measurer, y = contentTop)
+                drawDesks(
+                    measurer, assignments, studentsMap, columns, rows,
+                    top = contentTop + BOARD_HEIGHT + BOARD_GAP,
+                    bottomLimit = PAGE_HEIGHT - MARGIN,
+                    perspective = perspective
+                )
+            }
             drawFooter(measurer)
         }
     }
@@ -120,13 +157,26 @@ private fun textWidth(measurer: TextMeasurer, text: String, size: Float, bold: B
         TextStyle(fontSize = size.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal)
     ).size.width.toFloat()
 
-private fun DrawScope.drawHeader(measurer: TextMeasurer): Float {
+private fun DrawScope.drawHeader(measurer: TextMeasurer, perspective: SeatMapPerspective): Float {
     val title = measurer.measure("Mappa Posti", TextStyle(fontSize = 21.sp, fontWeight = FontWeight.Bold))
-    val subtitleText = "Generata il ${currentDateLabel()}"
+    val subtitleText = if (perspective == SeatMapPerspective.TEACHER) {
+        "Generata il ${currentDateLabel()} · Vista prof (dalla cattedra)"
+    } else {
+        "Generata il ${currentDateLabel()} · Vista studenti"
+    }
     val subtitle = measurer.measure(subtitleText, TextStyle(fontSize = 10.sp))
     drawLabel(measurer, "Mappa Posti", MARGIN, MARGIN + title.firstBaseline, 21f, COLOR_TEXT_DARK, bold = true)
     val subtitleTop = MARGIN + title.size.height + 8f
     drawLabel(measurer, subtitleText, MARGIN, subtitleTop + subtitle.firstBaseline, 10f, COLOR_TEXT_MUTED)
+
+    val pillText = if (perspective == SeatMapPerspective.TEACHER) "VISTA PROF" else "VISTA STUDENTI"
+    val pillWidth = textWidth(measurer, pillText, 9.5f, true) + 20f
+    val pillHeight = 20f
+    val pillLeft = PAGE_WIDTH - MARGIN - pillWidth
+    val pillTop = MARGIN + 4f
+    drawRoundRect(COLOR_BADGE_TINT, Offset(pillLeft, pillTop), Size(pillWidth, pillHeight), CornerRadius(10f))
+    drawLabel(measurer, pillText, pillLeft + pillWidth / 2f, pillTop + pillHeight / 2f + 3.5f, 9.5f, COLOR_PRIMARY_BLUE, bold = true, align = 1, letterSpacingEm = 0.04f)
+
     var y = subtitleTop + subtitle.size.height + 14f
 
     val gradient = Brush.horizontalGradient(
@@ -134,17 +184,20 @@ private fun DrawScope.drawHeader(measurer: TextMeasurer): Float {
     )
     drawRect(gradient, topLeft = Offset(MARGIN, y), size = Size(PAGE_WIDTH - 2 * MARGIN, 2f))
     y += 18f
+    return y
+}
 
-    val boardHeight = 26f
+private fun DrawScope.drawBoardBar(measurer: TextMeasurer, y: Float) {
+    val gradient = Brush.horizontalGradient(
+        listOf(COLOR_GRADIENT_TOP, COLOR_GRADIENT_BOTTOM), startX = MARGIN, endX = PAGE_WIDTH - MARGIN
+    )
     val boardWidth = PAGE_WIDTH - 2 * MARGIN
-    drawRoundRect(COLOR_SHADOW, Offset(MARGIN, y + 2f), Size(boardWidth, boardHeight), CornerRadius(8f))
-    drawRoundRect(gradient, Offset(MARGIN, y), Size(boardWidth, boardHeight), CornerRadius(8f))
+    drawRoundRect(COLOR_SHADOW, Offset(MARGIN, y + 2f), Size(boardWidth, BOARD_HEIGHT), CornerRadius(8f))
+    drawRoundRect(gradient, Offset(MARGIN, y), Size(boardWidth, BOARD_HEIGHT), CornerRadius(8f))
     drawLabel(
-        measurer, "LAVAGNA & CATTEDRA", PAGE_WIDTH / 2f, y + boardHeight / 2f + 4f, 11f,
+        measurer, "LAVAGNA & CATTEDRA", PAGE_WIDTH / 2f, y + BOARD_HEIGHT / 2f + 4f, 11f,
         Color.White, bold = true, align = 1, letterSpacingEm = 0.05f
     )
-    y += boardHeight + 20f
-    return y
 }
 
 private fun DrawScope.drawDesks(
@@ -153,32 +206,32 @@ private fun DrawScope.drawDesks(
     studentsMap: Map<String, User>,
     columns: Int,
     rows: Int,
-    top: Float
-) {
+    top: Float,
+    bottomLimit: Float,
+    perspective: SeatMapPerspective
+): Float {
     val gutter = 8f
     val gridWidth = PAGE_WIDTH - 2 * MARGIN
     val deskWidth = (gridWidth - gutter * (columns - 1)) / columns
-    // L'altezza del banco si adatta allo spazio rimasto, come su Android: tutta la mappa su una pagina.
-    val availableHeight = PAGE_HEIGHT - top - MARGIN
+    val availableHeight = bottomLimit - top
     val deskHeight = ((availableHeight - gutter * (rows - 1)) / rows).coerceIn(26f, 54f)
     val byPosition = assignments.associateBy { it.row to it.column }
     val nameSize = (deskHeight / 5.2f).coerceIn(7f, 9.5f)
+    val isTeacher = perspective == SeatMapPerspective.TEACHER
 
     for (row in 0 until rows) {
         for (col in 0 until columns) {
             val desk = byPosition[row to col] ?: continue
-            // v1.1.6: i banchi vuoti (disposizione completa, surplus di posti) NON si disegnano
-            // nel PDF. Il salto vale solo per il disegno: righe/colonne/dimensioni di cella
-            // restano calcolate su TUTTI i banchi (inclusi i vuoti), quindi i banchi occupati
-            // restano alle coordinate in cui sono e il vuoto lascia solo un buco bianco.
             if (desk.isVacantDesk) continue
-            val left = MARGIN + col * (deskWidth + gutter)
-            val deskTop = top + row * (deskHeight + gutter)
+            val displayRow = if (isTeacher) (rows - 1) - row else row
+            val displayCol = if (isTeacher) (columns - 1) - col else col
+            val left = MARGIN + displayCol * (deskWidth + gutter)
+            val deskTop = top + displayRow * (deskHeight + gutter)
             val corner = CornerRadius(6f)
             val size = Size(deskWidth, deskHeight)
 
             drawRoundRect(COLOR_SHADOW, Offset(left, deskTop + 1.5f), size, corner)
-            drawRoundRect(if (row % 2 == 0) Color.White else COLOR_ZEBRA_TINT, Offset(left, deskTop), size, corner)
+            drawRoundRect(if (displayRow % 2 == 0) Color.White else COLOR_ZEBRA_TINT, Offset(left, deskTop), size, corner)
             drawRoundRect(COLOR_HAIRLINE, Offset(left, deskTop), size, corner, style = Stroke(1f))
 
             val centerX = left + deskWidth / 2f
@@ -205,6 +258,7 @@ private fun DrawScope.drawDesks(
             }
         }
     }
+    return top + rows * deskHeight + (rows - 1).coerceAtLeast(0) * gutter
 }
 
 private fun DrawScope.drawFooter(measurer: TextMeasurer) {
@@ -228,10 +282,9 @@ private fun jsDatePart(millis: Double, part: Int): Int =
     js("(function (d, p) { var x = new Date(d); return p === 0 ? x.getDate() : p === 1 ? x.getMonth() + 1 : x.getFullYear(); })(millis, part)")
 
 /**
- * PDF a una pagina A4 che contiene solo l'immagine JPEG a tutta pagina. Scritto a mano (sono
- * quattro oggetti e una tabella): per questo non serve nessuna libreria.
+ * PDF a una o piu' pagine A4, ognuna contenente la propria immagine JPEG a tutta pagina.
  */
-private fun wrapJpegInPdf(jpeg: ByteArray, pixelWidth: Int, pixelHeight: Int): ByteArray {
+private fun wrapJpegsInPdf(pages: List<Triple<ByteArray, Int, Int>>): ByteArray {
     val out = ByteArrayBuilder()
     val offsets = mutableListOf<Int>()
     fun obj(body: String, stream: ByteArray? = null) {
@@ -246,15 +299,22 @@ private fun wrapJpegInPdf(jpeg: ByteArray, pixelWidth: Int, pixelHeight: Int): B
     }
     out.append("%PDF-1.4\n")
     obj("<< /Type /Catalog /Pages 2 0 R >>")
-    obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
-    obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $PAGE_WIDTH $PAGE_HEIGHT] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>")
-    obj(
-        "<< /Type /XObject /Subtype /Image /Width $pixelWidth /Height $pixelHeight /ColorSpace /DeviceRGB " +
-            "/BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.size} >>",
-        jpeg
-    )
-    val content = "q $PAGE_WIDTH 0 0 $PAGE_HEIGHT 0 0 cm /Im0 Do Q".encodeToByteArray()
-    obj("<< /Length ${content.size} >>", content)
+    val pageObjIds = pages.indices.map { 3 + it * 3 }
+    val kids = pageObjIds.joinToString(" ") { "$it 0 R" }
+    obj("<< /Type /Pages /Kids [$kids] /Count ${pages.size} >>")
+    pages.forEachIndexed { index, (jpeg, pixelWidth, pixelHeight) ->
+        val pageId = 3 + index * 3
+        val imgId = pageId + 1
+        val contentId = pageId + 2
+        obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $PAGE_WIDTH $PAGE_HEIGHT] /Resources << /XObject << /Im0 $imgId 0 R >> >> /Contents $contentId 0 R >>")
+        obj(
+            "<< /Type /XObject /Subtype /Image /Width $pixelWidth /Height $pixelHeight /ColorSpace /DeviceRGB " +
+                "/BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.size} >>",
+            jpeg
+        )
+        val content = "q $PAGE_WIDTH 0 0 $PAGE_HEIGHT 0 0 cm /Im0 Do Q".encodeToByteArray()
+        obj("<< /Length ${content.size} >>", content)
+    }
     val xref = out.size
     out.append("xref\n0 ${offsets.size + 1}\n0000000000 65535 f \n")
     for (offset in offsets) out.append(offset.toString().padStart(10, '0') + " 00000 n \n")
