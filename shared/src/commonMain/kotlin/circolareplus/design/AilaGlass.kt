@@ -138,12 +138,20 @@ private fun DrawScope.drawGlassBackdrop(backdrop: GlassBackdrop) {
  * "colora" quello che copre: lo schiarisce un poco e lo lascia vedere. (Tre volte piu'
  * trasparente, poi altre cinque e altre due, richiesta di Simone: la forma la danno i bordi.)
  */
+private val GlassFillDark = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.002f), Color.Transparent))
+private val GlassFillLight = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.004f), Color.White.copy(alpha = 0.002f)))
+private val GlassEdgeDark = Brush.linearGradient(
+    0f to Color(0x5AFFFFFF), 0.3f to Color(0x10FFFFFF), 0.7f to Color(0x07FFFFFF), 1f to Color(0x33FFFFFF),
+    start = Offset.Zero, end = Offset.Infinite
+)
+private val GlassEdgeLight = Brush.linearGradient(
+    0f to Color(0x80FFFFFF), 0.35f to Color(0x2DFFFFFF), 0.7f to Color(0x13FFFFFF), 1f to Color(0x5AFFFFFF),
+    start = Offset.Zero, end = Offset.Infinite
+)
+private val GlassGlossBrush = Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x0DFFFFFF), Color(0x00FFFFFF), Color(0x1FFFFFFF)))
+
 val AppTheme.GlassFill: Brush
-    get() = if (isDarkMode) {
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.002f), Color.Transparent))
-    } else {
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.004f), Color.White.copy(alpha = 0.002f)))
-    }
+    get() = if (isDarkMode) GlassFillDark else GlassFillLight
 
 /**
  * Bordo "speculare" del vetro: la luce arriva dall'alto a sinistra, quindi il bordo e' brillante
@@ -151,19 +159,7 @@ val AppTheme.GlassFill: Brush
  * interno), come i controlli di iOS 26. Non piu' un filo uniforme.
  */
 val AppTheme.GlassEdge: Brush
-    get() = if (isDarkMode) {
-        // iPhone in scuro: riflesso netto nell'angolo in alto a sinistra e il suo ritorno in basso
-        // a destra, quasi spento lungo i lati. E' questo filo a disegnare il vetro sul nero.
-        Brush.linearGradient(
-            0f to Color(0x5AFFFFFF), 0.3f to Color(0x10FFFFFF), 0.7f to Color(0x07FFFFFF), 1f to Color(0x33FFFFFF),
-            start = Offset.Zero, end = Offset.Infinite
-        )
-    } else {
-        Brush.linearGradient(
-            0f to Color(0x80FFFFFF), 0.35f to Color(0x2DFFFFFF), 0.7f to Color(0x13FFFFFF), 1f to Color(0x5AFFFFFF),
-            start = Offset.Zero, end = Offset.Infinite
-        )
-    }
+    get() = if (isDarkMode) GlassEdgeDark else GlassEdgeLight
 
 /**
  * Una superficie di vetro: velo quasi trasparente e bordo speculare.
@@ -181,7 +177,7 @@ fun Modifier.ailaGlassSurface(shape: Shape, tint: Color? = null, edge: Dp = 1.dp
 
 /** Riflesso "bagnato" sopra un riempimento colorato (pulsanti in vetro tinto). */
 val AppTheme.GlassGloss: Brush
-    get() = Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x0DFFFFFF), Color(0x00FFFFFF), Color(0x1FFFFFFF)))
+    get() = GlassGlossBrush
 
 /**
  * Forme "ondulate" di Material 3 Expressive (cookie, sunny, clover...): un cerchio il cui raggio
@@ -189,18 +185,32 @@ val AppTheme.GlassGloss: Brush
  * i contenitori delle icone nelle liste, degli stati vuoti e degli avatar.
  * Path di segmenti, niente archi (su Android in KMP gli archi possono crashare, vedi AppIcons).
  */
-fun ailaCookieShape(lobes: Int = 9, depth: Float = 0.08f): androidx.compose.ui.graphics.Shape =
-    androidx.compose.foundation.shape.GenericShape { size, _ ->
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val radius = minOf(cx, cy)
-        val steps = 144
-        for (i in 0..steps) {
-            val theta = 2.0 * kotlin.math.PI * i / steps
-            val r = radius * (1f - depth * (1f - kotlin.math.cos(lobes * theta).toFloat()) / 2f)
-            val x = cx + r * kotlin.math.cos(theta - kotlin.math.PI / 2).toFloat()
-            val y = cy + r * kotlin.math.sin(theta - kotlin.math.PI / 2).toFloat()
-            if (i == 0) moveTo(x, y) else lineTo(x, y)
-        }
-        close()
+private val cookieShapeCache = mutableMapOf<Pair<Int, Int>, androidx.compose.ui.graphics.Shape>()
+
+internal fun buildAilaCookiePath(
+    size: androidx.compose.ui.geometry.Size,
+    lobes: Int = 9,
+    depth: Float = 0.08f
+): androidx.compose.ui.graphics.Path = androidx.compose.ui.graphics.Path().apply {
+    val cx = size.width / 2f
+    val cy = size.height / 2f
+    val radius = minOf(cx, cy)
+    val steps = 72
+    for (i in 0..steps) {
+        val theta = 2.0 * kotlin.math.PI * i / steps
+        val r = radius * (1f - depth * (1f - kotlin.math.cos(lobes * theta).toFloat()) / 2f)
+        val x = cx + r * kotlin.math.cos(theta - kotlin.math.PI / 2).toFloat()
+        val y = cy + r * kotlin.math.sin(theta - kotlin.math.PI / 2).toFloat()
+        if (i == 0) moveTo(x, y) else lineTo(x, y)
     }
+    close()
+}
+
+fun ailaCookieShape(lobes: Int = 9, depth: Float = 0.08f): androidx.compose.ui.graphics.Shape {
+    val key = lobes to (depth * 1000f).toInt()
+    return cookieShapeCache.getOrPut(key) {
+        androidx.compose.foundation.shape.GenericShape { size, _ ->
+            addPath(buildAilaCookiePath(size, lobes, depth))
+        }
+    }
+}

@@ -154,7 +154,8 @@ fun AilaBottomSheet(
  */
 object AilaSheetBackdrop {
     // Shared by the app and sheet windows beneath a confirmation dialog.
-    val dialogBlurRadius = 48.dp
+    // 18dp (~48px su 420dpi) garantisce un effetto vetro satinato morbido senza saturare le GPU di fascia media.
+    val dialogBlurRadius = 18.dp
     var openSheets by androidx.compose.runtime.mutableIntStateOf(0)
     var openDialogs by androidx.compose.runtime.mutableIntStateOf(0)
 }

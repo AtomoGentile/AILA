@@ -122,7 +122,7 @@ fun AcaContextOverlay(
         tween(if (AppTheme.reduceMotion) 80 else if (rainbowActive) 260 else 1400, easing = LinearOutSlowInEasing),
         label = "aca contextual rainbow"
     )
-    val rainbowTravel = if (AppTheme.reduceMotion) null else rememberInfiniteTransition(label = "aca contextual rainbow travel")
+    val rainbowTravel = if (AppTheme.reduceMotion || rainbowAlpha <= 0f) null else rememberInfiniteTransition(label = "aca contextual rainbow travel")
         .animateFloat(0f, 1f, infiniteRepeatable(tween(3600, easing = LinearEasing)), label = "aca contextual perimeter position")
     val sendFill by animateColorAsState(
         if(canSend || recording) AppTheme.PrimaryBlue else if(dark) Color(0xFF272F40) else Color(0xFFD0D9EA),

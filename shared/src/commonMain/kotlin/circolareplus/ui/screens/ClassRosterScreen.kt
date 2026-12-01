@@ -71,9 +71,10 @@ fun ClassRosterScreen(
             Spacer(modifier = Modifier.height(AppTheme.Space4))
             // La Guardia la sceglie il Rappresentante: è la terza firma, con i due Rappresentanti,
             // per svelare l'autore di una proposta o di un commento anonimi.
+            val securityGuard = remember(entries) { entries.firstOrNull { it.isSecurityGuard } }
             Text(
-                text = if (entries.any { it.isSecurityGuard })
-                    "Guardia di Sicurezza: ${entries.first { it.isSecurityGuard }.let { "${it.firstName} ${it.lastName}" }}."
+                text = if (securityGuard != null)
+                    "Guardia di Sicurezza: ${securityGuard.firstName} ${securityGuard.lastName}."
                 else
                     "Scegli la Guardia di Sicurezza di un compagno: senza di lei nessuno può chiedere " +
                         "di svelare un autore anonimo.",

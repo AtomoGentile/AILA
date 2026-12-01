@@ -225,8 +225,8 @@ fun PollsScreen(
             {pendingAction="close"},{pendingAction="delete"})
         return
     }
-    val darkRedCount = slots.count { it.currentVote == InterrogationVoteType.DARK_RED }
-    val votedCount = slots.count { it.currentVote != null }
+    val darkRedCount = remember(slots) { slots.count { it.currentVote == InterrogationVoteType.DARK_RED } }
+    val votedCount = remember(slots) { slots.count { it.currentVote != null } }
     val progress = if (slots.isEmpty()) 0f else votedCount.toFloat() / slots.size
 
     Column(modifier = Modifier.fillMaxSize().background(AppTheme.BackgroundLight)) {
@@ -728,7 +728,8 @@ fun SlotRowItem(
             modifier = Modifier.fillMaxWidth().padding(AppTheme.Space12),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val parsed = parseIsoDate(slot.dateLabel)
+            val parsed = remember(slot.dateLabel) { parseIsoDate(slot.dateLabel) }
+            val weekdayLabel = remember(slot.dateLabel) { weekdayName(slot.dateLabel).ifBlank { slot.dateLabel } }
             AilaIconTile(tint = AppTheme.TintBlue, size = 44.dp) {
                 if (parsed != null) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -755,7 +756,7 @@ fun SlotRowItem(
                     Text(
                         // Il giorno della settimana al posto della data ISO: il numero e il mese
                         // sono già nel riquadro qui a sinistra, ripeterli non aggiungeva nulla.
-                        text = weekdayName(slot.dateLabel).ifBlank { slot.dateLabel },
+                        text = weekdayLabel,
                         style = MaterialTheme.typography.titleSmall,
                         color = AppTheme.TextDark
                     )

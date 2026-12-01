@@ -42,6 +42,8 @@ import circolareplus.domain.model.ProposalComment
 import circolareplus.domain.model.ProposalOutcome
 import circolareplus.domain.model.ProposalStatus
 import circolareplus.domain.model.UnlockRequest
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,8 +81,16 @@ fun BoardScreen(
 
     suspend fun reloadModeration() {
         if (!canModerateIdentity) return
-        deleteRequests = runCatching { circolareplus.data.AppContainer.proposalsRepository.listDeleteRequests() }.getOrDefault(deleteRequests)
-        boardReports = runCatching { circolareplus.data.AppContainer.proposalsRepository.listReports() }.getOrDefault(boardReports)
+        coroutineScope {
+            val del = async {
+                runCatching { circolareplus.data.AppContainer.proposalsRepository.listDeleteRequests() }.getOrDefault(deleteRequests)
+            }
+            val rep = async {
+                runCatching { circolareplus.data.AppContainer.proposalsRepository.listReports() }.getOrDefault(boardReports)
+            }
+            deleteRequests = del.await()
+            boardReports = rep.await()
+        }
     }
 
     LaunchedEffect(canModerateIdentity, proposals.size) {

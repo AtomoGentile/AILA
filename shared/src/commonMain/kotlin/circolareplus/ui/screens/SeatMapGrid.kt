@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import circolareplus.algorithms.DeskAssignment
 import circolareplus.design.AppTheme
 import circolareplus.design.ailaDeskLabel
+import circolareplus.platform.SeatMapPerspective
 
 /**
  * Cella della griglia dei banchi: il banco con il suo indice nella disposizione, oppure null per
@@ -29,7 +30,10 @@ typealias DeskCell = IndexedValue<DeskAssignment>?
  * completano con celle vuote, cosi' una mappa con 4, 4 e 3 banchi per fila si vede com'e'. Per le
  * mappe automatiche (3 banchi per fila) il risultato e' quello di sempre.
  */
-fun deskGridCells(assignments: List<DeskAssignment>): Pair<Int, List<DeskCell>> {
+fun deskGridCells(
+    assignments: List<DeskAssignment>,
+    perspective: SeatMapPerspective = SeatMapPerspective.STUDENT
+): Pair<Int, List<DeskCell>> {
     if (assignments.isEmpty()) return 1 to emptyList()
     val columns = ((assignments.maxOfOrNull { it.column } ?: 0) + 1).coerceAtLeast(1)
     val rowCount = ((assignments.maxOfOrNull { it.row } ?: 0) + 1).coerceAtLeast(1)
@@ -37,7 +41,7 @@ fun deskGridCells(assignments: List<DeskAssignment>): Pair<Int, List<DeskCell>> 
     val cells = (0 until rowCount).flatMap { row ->
         (0 until columns).map { column -> positions[row to column] }
     }
-    return columns to cells
+    return columns to if (perspective == SeatMapPerspective.TEACHER) cells.reversed() else cells
 }
 
 /** Il banco ha un terzo posto (trio), anche se in questo momento e' vuoto. */

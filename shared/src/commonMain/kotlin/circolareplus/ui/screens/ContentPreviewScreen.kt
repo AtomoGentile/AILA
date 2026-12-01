@@ -63,10 +63,15 @@ fun ContentPreviewScreen(
             error?.let { Text(it,color=AppTheme.TintRedInk) }
             file?.let { original ->
                 if (original.mime.startsWith("image/", ignoreCase = true)) {
-                    val imageBitmap = remember(original.bytes) { decodeImageBitmap(original.bytes) }
-                    if (imageBitmap != null) {
+                    val imageBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, original.bytes) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            decodeImageBitmap(original.bytes)
+                        }
+                    }
+                    val loaded = imageBitmap
+                    if (loaded != null) {
                         Image(
-                            bitmap = imageBitmap,
+                            bitmap = loaded,
                             contentDescription = original.fileName,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier

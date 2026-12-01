@@ -31,7 +31,9 @@ internal fun ClassSearchPanel(onOpen: (ClassSearchHitDto)->Unit) {
     val trimmed=query.trim()
     val valid=trimmed.length>=2 || trimmed.length==1 && trimmed[0].isDigit()
     val kinds=listOf("ALL","CIRCULAR","BOARD","FORUM")
-    val visible=if(completedQuery==trimmed) hits.filter { filter=="ALL" || it.kind==filter } else emptyList()
+    val visible = remember(completedQuery, trimmed, hits, filter) {
+        if (completedQuery == trimmed) hits.filter { filter == "ALL" || it.kind == filter } else emptyList()
+    }
     DisposableEffect(Unit) {onDispose {keyboard?.hide()}}
     LaunchedEffect(Unit) { delay(if(AppTheme.reduceMotion) 0 else 180);focus.requestFocus() }
     LaunchedEffect(trimmed,retry) {

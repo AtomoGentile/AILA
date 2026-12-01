@@ -24,7 +24,8 @@ import kotlinx.coroutines.withContext
  */
 actual suspend fun exportSeatMapPdf(
     assignments: List<DeskAssignment>,
-    studentsMap: Map<String, User>
+    studentsMap: Map<String, User>,
+    mode: SeatMapPdfMode
 ) {
     val bridge = SeatMapPdfShareBridgeHolder.bridge
         ?: error("Esportazione PDF non disponibile su questo dispositivo")
@@ -42,8 +43,16 @@ actual suspend fun exportSeatMapPdf(
             )
         }
 
+    val includeStudent = mode == SeatMapPdfMode.STUDENT || mode == SeatMapPdfMode.BOTH
+    val includeTeacher = mode == SeatMapPdfMode.TEACHER || mode == SeatMapPdfMode.BOTH
     val error = withContext(Dispatchers.Main) {
-        bridge.presentSeatMapPdf(className = "", generatedOnLabel = "", desks = desks)
+        bridge.presentSeatMapPdf(
+            className = "",
+            generatedOnLabel = "",
+            desks = desks,
+            includeStudentPage = includeStudent,
+            includeTeacherPage = includeTeacher
+        )
     }
     // Il bridge segnala il fallimento con un messaggio invece di lanciare (le eccezioni Kotlin non
     // attraversano Swift): qui diventa l'eccezione che MainAppShell mostra come "Impossibile

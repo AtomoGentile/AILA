@@ -25,7 +25,8 @@ class CircolarePlusApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         AndroidAppContext.init(this)
-        PdfBoxInit.init(this)
+        val appContext = applicationContext
+        Thread({ PdfBoxInit.init(appContext) }, "pdfbox-init").start()
         // Punto 7: prima l'unico modo di classificare le circolari arretrate era un ciclo dentro
         // MainAppShell, che si fermava appena l'app andava in background. Questo copre
         // l'intervallo in mezzo, con un giro ogni 15 minuti quando c'e' rete.

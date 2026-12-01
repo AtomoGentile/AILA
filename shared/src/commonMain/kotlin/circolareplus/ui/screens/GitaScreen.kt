@@ -226,12 +226,28 @@ fun GitaScreen(
         }
     )
 
+    val tripFeedCache = remember {
+        androidx.compose.runtime.mutableStateMapOf<String?, GitaFeed>().apply {
+            if (cachedFeed != null) {
+                put(null, cachedFeed)
+                cachedFeed.selectedTripId?.let { put(it, cachedFeed) }
+            }
+        }
+    }
+    var openingPdf by remember { mutableStateOf(false) }
+
     fun openPdf(item: GitaItem, version: GitaVersion) {
+        if (openingPdf) return
         scope.launch {
-            openPdfVersion(
-                repository, version.id, item.title, version.versionNo,
-                onError = { notice = GitaNotice(it, isError = true) }
-            )
+            openingPdf = true
+            try {
+                openPdfVersion(
+                    repository, version.id, item.title, version.versionNo,
+                    onError = { notice = GitaNotice(it, isError = true) }
+                )
+            } finally {
+                openingPdf = false
+            }
         }
     }
 
@@ -241,6 +257,8 @@ fun GitaScreen(
             val loaded = tripRepository.feed()
             trips = loaded.trips
             feed = loaded
+            tripFeedCache[selectedTripId] = loaded
+            loaded.selectedTripId?.let { tripFeedCache[it] = loaded }
             onFeedLoaded(loaded)
             error = null
         } catch (e: CancellationException) {
@@ -273,11 +291,11 @@ fun GitaScreen(
         GitaTripHeader(
             trips = trips,
             selectedId = selectedTripId ?: feed?.selectedTripId,
-            enabled = !busy && !refreshing && addStep == null && itemStep == null,
+            enabled = !busy && addStep == null && itemStep == null,
             onSelect = { id ->
                 if (id != (selectedTripId ?: feed?.selectedTripId)) {
                     selectedTripId = id
-                    feed = null
+                    feed = tripFeedCache[id]
                     error = null
                     notice = null
                     onMaterialChanged()
@@ -293,10 +311,9 @@ fun GitaScreen(
                 onBackClick = onBackClick,
                 action = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Aggiornamento in corso con i dati gia' a schermo: il loader dell'app nella
-                        // barra, senza spostare la lista (prima una barra di Material sopra di lei).
+                        // Aggiornamento o apertura PDF in corso con i dati gia' a schermo.
                         AnimatedVisibility(
-                            visible = refreshing && current != null,
+                            visible = (refreshing || openingPdf) && current != null,
                             enter = fadeIn(ailaFadeSpec()) + scaleIn(ailaMoveSpec(), initialScale = 0.6f) +
                                 expandHorizontally(ailaMoveSpec()),
                             exit = fadeOut(ailaFadeSpec(AilaDuration.Quick)) + scaleOut(ailaMoveSpec(), targetScale = 0.6f) +
@@ -319,7 +336,7 @@ fun GitaScreen(
                                     contentDescription = "Aggiungi o gestisci la gita",
                                     onClick = { actionMenu = true },
                                     primary = true,
-                                    enabled = !busy && !refreshing && tripDialog == null
+                                    enabled = !busy && tripDialog == null
                                 ) { tint -> AppIcons.Plus(modifier = Modifier.size(18.dp), color = tint) }
                             }
                         }
@@ -536,43 +553,44 @@ private fun GitaList(
     val listState = rememberLazyListState()
 
     // I filtri descrivono i contenuti presenti: niente sezioni vuote nella vista Tutti.
-    val filters = GitaFilter.entries.filter { when (it) {
-        GitaFilter.ALL -> true
-        GitaFilter.UPDATES -> feed.updates.isNotEmpty()
-        GitaFilter.CIRCULARS -> feed.circulars.isNotEmpty()
-        GitaFilter.DOCUMENTS -> feed.items.any { item -> !item.isLink }
-        GitaFilter.LINKS -> feed.items.any { item -> item.isLink }
-        GitaFilter.REPORTS -> feed.reports.isNotEmpty()
-    } }
+    val filters = remember(feed) {
+        GitaFilter.entries.filter {
+            when (it) {
+                GitaFilter.ALL -> true
+                GitaFilter.UPDATES -> feed.updates.isNotEmpty()
+                GitaFilter.CIRCULARS -> feed.circulars.isNotEmpty()
+                GitaFilter.DOCUMENTS -> feed.items.any { item -> !item.isLink }
+                GitaFilter.LINKS -> feed.items.any { item -> item.isLink }
+                GitaFilter.REPORTS -> feed.reports.isNotEmpty()
+            }
+        }
+    }
     LaunchedEffect(filters) { if (filter !in filters) filter = GitaFilter.ALL }
     // Cambiando filtro si torna in cima, come nella lista delle Circolari.
     LaunchedEffect(filter) { listState.scrollToItem(0) }
 
-    fun matches(title: String) = needle.isEmpty() || title.lowercase().contains(needle)
-    fun circularMatches(c: GitaCircular) = matches(c.title) || "${c.number}".contains(needle)
-    val documents = feed.items.filter { !it.isLink }
-    val links = feed.items.filter { it.isLink }
-    val circularsShown = feed.circulars.count { circularMatches(it) }
-    val documentsShown = documents.count { matches(it.title) }
-    val linksShown = links.count { matches(it.title) }
-    val updates = feed.updates.filter { matches(it.title) || matches(it.body) }
+    val filteredCirculars = remember(feed.circulars, needle) {
+        if (needle.isEmpty()) feed.circulars
+        else feed.circulars.filter { it.title.lowercase().contains(needle) || "${it.number}".contains(needle) }
+    }
+    val filteredDocuments = remember(feed.items, needle) {
+        feed.items.filter { !it.isLink && (needle.isEmpty() || it.title.lowercase().contains(needle)) }
+    }
+    val filteredLinks = remember(feed.items, needle) {
+        feed.items.filter { it.isLink && (needle.isEmpty() || it.title.lowercase().contains(needle)) }
+    }
+    val updates = remember(feed.updates, needle) {
+        if (needle.isEmpty()) feed.updates
+        else feed.updates.filter { it.title.lowercase().contains(needle) || it.body.lowercase().contains(needle) }
+    }
+    val unresolvedReportsCount = remember(feed.reports) { feed.reports.count { !it.isResolved } }
     val show = { f: GitaFilter -> filter == GitaFilter.ALL || filter == f }
-    val hasResults = (show(GitaFilter.CIRCULARS) && circularsShown > 0) ||
-        (show(GitaFilter.DOCUMENTS) && documentsShown > 0) ||
-        (show(GitaFilter.LINKS) && linksShown > 0) ||
+    val hasResults = (show(GitaFilter.CIRCULARS) && filteredCirculars.isNotEmpty()) ||
+        (show(GitaFilter.DOCUMENTS) && filteredDocuments.isNotEmpty()) ||
+        (show(GitaFilter.LINKS) && filteredLinks.isNotEmpty()) ||
         (show(GitaFilter.UPDATES) && updates.isNotEmpty()) ||
         (show(GitaFilter.REPORTS) && feed.reports.isNotEmpty())
     val allEmpty = feed.circulars.isEmpty() && feed.items.isEmpty() && feed.reports.isEmpty() && feed.updates.isEmpty()
-
-    // Voci gia' presenti alla prima apertura: le righe che arrivano dopo (un documento appena
-    // caricato) entrano con l'animazione, le altre sono semplicemente al loro posto.
-    val initialKeys = remember {
-        buildSet<Any> {
-            feed.circulars.forEach { add("c${it.number}") }
-            feed.items.forEach { add(it.id) }
-            feed.reports.forEach { add("r${it.id}") }
-        }
-    }
 
     LazyColumn(
         state = listState,
@@ -580,8 +598,8 @@ private fun GitaList(
         contentPadding = PaddingValues(start = AppTheme.Space16, end = AppTheme.Space16, top = AppTheme.Space8, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(AppTheme.Space12)
     ) {
-        item(key = "tripHeader") { tripHeader() }
-        item(key = "search") {
+        item(key = "tripHeader", contentType = "tripHeader") { tripHeader() }
+        item(key = "search", contentType = "search") {
             Column(verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
                 AilaPillTextField(
                     value = query,
@@ -635,25 +653,27 @@ private fun GitaList(
         // L'avviso entra e esce dalla lista: si dissolve e le sezioni sotto scivolano al loro posto
         // (un elemento sempre presente ma alto zero lascerebbe comunque lo spazio fra gli elementi).
         notice?.let { shown ->
-            item(key = "notice") {
+            item(key = "notice", contentType = "notice") {
                 NoticeBanner(shown, modifier = gitaMotion())
             }
         }
 
         if (show(GitaFilter.UPDATES) && updates.isNotEmpty()) {
-            item(key = "updatesHeader") { GitaSectionHeading("Aggiornamenti", "${updates.size}") }
-            items(updates, key = { "update:${it.id}" }) { update ->
+            item(key = "updatesHeader", contentType = "sectionHeader") {
+                GitaSectionHeading("Aggiornamenti", "${updates.size}")
+            }
+            items(updates, key = { "update:${it.id}" }, contentType = { "update" }) { update ->
                 GitaUpdateCard(update = update, canEdit = canEdit, busy = busy, onDelete = onDeleteUpdate)
             }
         }
         if (!allEmpty && needle.isNotBlank() && !hasResults) {
-            item(key = "noResults") {
+            item(key = "noResults", contentType = "empty") {
                 AilaEmptyState(title = "Nessun risultato", message = "Prova con un altro titolo o una parola diversa.")
             }
         }
 
         if (allEmpty && filter == GitaFilter.ALL) {
-            item(key = "empty") {
+            item(key = "empty", contentType = "empty") {
                 AilaEmptyState(
                     title = "La gita è ancora vuota",
                     message = if (canEdit) {
@@ -666,82 +686,68 @@ private fun GitaList(
                 )
             }
         } else {
-            if (show(GitaFilter.CIRCULARS) && circularsShown > 0) {
-                item(key = "circulars") {
-                    GitaSection(title = "Circolari della gita", count = circularsShown, modifier = gitaMotion()) {
-                        feed.circulars.forEach { circular ->
-                            key(circular.number) {
-                                RowReveal(visible = circularMatches(circular), appear = "c${circular.number}" !in initialKeys) {
-                                    AilaListRow(
-                                        title = "Circolare n. ${circular.number}",
-                                        subtitle = "${circular.title} · ${formatDay(circular.publishDate)}",
-                                        tint = AppTheme.TintBlue,
-                                        icon = { AppIcons.Document(modifier = Modifier.size(20.dp), color = AppTheme.TintBlueInk) },
-                                        trailing = if (canEdit) {
-                                            {
-                                                PinToggle(
-                                                    pinned = circular.pinned,
-                                                    enabled = !busy,
-                                                    onClick = { onPinCircular(circular, !circular.pinned) }
-                                                )
-                                            }
-                                        } else null,
+            if (show(GitaFilter.CIRCULARS) && filteredCirculars.isNotEmpty()) {
+                item(key = "circularsHeader", contentType = "sectionHeader") {
+                    GitaSectionHeading("Circolari della gita", "${filteredCirculars.size}")
+                }
+                items(filteredCirculars, key = { "c:${it.number}" }, contentType = { "circular" }) { circular ->
+                    AilaCard(modifier = Modifier.fillMaxWidth()) {
+                        AilaListRow(
+                            title = "Circolare n. ${circular.number}",
+                            subtitle = "${circular.title} · ${formatDay(circular.publishDate)}",
+                            tint = AppTheme.TintBlue,
+                            icon = { AppIcons.Document(modifier = Modifier.size(20.dp), color = AppTheme.TintBlueInk) },
+                            trailing = if (canEdit) {
+                                {
+                                    PinToggle(
+                                        pinned = circular.pinned,
+                                        enabled = !busy,
+                                        onClick = { onPinCircular(circular, !circular.pinned) }
                                     )
                                 }
-                            }
-                        }
+                            } else null,
+                        )
                     }
                 }
             }
 
-            if (show(GitaFilter.DOCUMENTS) && documentsShown > 0) {
-                item(key = "documents") {
-                    GitaSection(title = "Documenti", count = documentsShown, modifier = gitaMotion()) {
-                        documents.forEach { item ->
-                            key(item.id) {
-                                RowReveal(visible = matches(item.title), appear = item.id !in initialKeys) {
-                                    ItemRow(item = item, onClick = { onOpen(item) })
-                                }
-                            }
-                        }
+            if (show(GitaFilter.DOCUMENTS) && filteredDocuments.isNotEmpty()) {
+                item(key = "documentsHeader", contentType = "sectionHeader") {
+                    GitaSectionHeading("Documenti", "${filteredDocuments.size}")
+                }
+                items(filteredDocuments, key = { "doc:${it.id}" }, contentType = { "item" }) { item ->
+                    AilaCard(modifier = Modifier.fillMaxWidth()) {
+                        ItemRow(item = item, onClick = { onOpen(item) })
                     }
                 }
             }
 
-            if (show(GitaFilter.LINKS) && linksShown > 0) {
-                item(key = "links") {
-                    GitaSection(title = "Link utili", count = linksShown, modifier = gitaMotion()) {
-                        links.forEach { item ->
-                            key(item.id) {
-                                RowReveal(visible = matches(item.title), appear = item.id !in initialKeys) {
-                                    ItemRow(item = item, onClick = { onOpen(item) })
-                                }
-                            }
-                        }
+            if (show(GitaFilter.LINKS) && filteredLinks.isNotEmpty()) {
+                item(key = "linksHeader", contentType = "sectionHeader") {
+                    GitaSectionHeading("Link utili", "${filteredLinks.size}")
+                }
+                items(filteredLinks, key = { "link:${it.id}" }, contentType = { "item" }) { item ->
+                    AilaCard(modifier = Modifier.fillMaxWidth()) {
+                        ItemRow(item = item, onClick = { onOpen(item) })
                     }
                 }
             }
 
             if (show(GitaFilter.REPORTS) && feed.reports.isNotEmpty()) {
-                item(key = "reports") {
-                    GitaSection(
-                        title = if (canEdit) "Segnalazioni" else "Le tue segnalazioni",
-                        count = feed.reports.count { !it.isResolved },
-                        countLabel = "da leggere",
-                        modifier = gitaMotion()
-                    ) {
-                        feed.reports.forEach { report ->
-                            key(report.id) {
-                                RowReveal(visible = true, appear = "r${report.id}" !in initialKeys) {
-                                    ReportRow(
-                                        report = report,
-                                        showResolve = canEdit && !report.isResolved,
-                                        busy = busy,
-                                        onResolve = { onResolveReport(report) },
-                                    )
-                                }
-                            }
-                        }
+                item(key = "reportsHeader", contentType = "sectionHeader") {
+                    GitaSectionHeading(
+                        if (canEdit) "Segnalazioni" else "Le tue segnalazioni",
+                        "$unresolvedReportsCount da leggere"
+                    )
+                }
+                items(feed.reports, key = { "r:${it.id}" }, contentType = { "report" }) { report ->
+                    AilaCard(modifier = Modifier.fillMaxWidth()) {
+                        ReportRow(
+                            report = report,
+                            showResolve = canEdit && !report.isResolved,
+                            busy = busy,
+                            onResolve = { onResolveReport(report) },
+                        )
                     }
                 }
             }

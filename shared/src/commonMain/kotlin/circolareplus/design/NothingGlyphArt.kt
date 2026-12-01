@@ -11,11 +11,16 @@ import org.jetbrains.compose.resources.Font
 
 /** Dot text is reserved for titles and instruments. */
 @Composable
-fun nothingDisplayStyle(size: Int, lineHeight: Int = size + 8, dots: Boolean = NothingExperience.preferences.dotDisplay): TextStyle =
-    TextStyle(
-        fontFamily = if (dots) FontFamily(Font(Res.font.aila_dot)) else FontFamily.SansSerif,
+fun nothingDisplayStyle(size: Int, lineHeight: Int = size + 8, dots: Boolean = NothingExperience.preferences.dotDisplay): TextStyle {
+    val dotFont = if (dots) Font(Res.font.aila_dot) else null
+    val family = androidx.compose.runtime.remember(dotFont) {
+        if (dotFont != null) FontFamily(dotFont) else FontFamily.SansSerif
+    }
+    return TextStyle(
+        fontFamily = family,
         fontWeight = FontWeight.Normal,
         fontSize = size.sp,
         lineHeight = lineHeight.sp,
         letterSpacing = 0.sp
     )
+}
