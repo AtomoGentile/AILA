@@ -96,24 +96,20 @@ internal fun PollNavigation(
         return
     }
 
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        AilaScreenHeader(
-            title = "Sondaggi",
-            showBrand = maxWidth >= 400.dp,
-            titleMaxLines = 2,
-            action = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AilaIconButton(
-                        contentDescription = "Apri storico sondaggi",
-                        onClick = { onHistoryChange(true) }
-                    ) { tint ->
-                        AppIcons.History(Modifier.size(18.dp), tint)
-                    }
-                    createAction?.invoke()
+    AilaScreenHeader(
+        title = "Sondaggi",
+        action = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AilaIconButton(
+                    contentDescription = "Apri storico sondaggi",
+                    onClick = { onHistoryChange(true) }
+                ) { tint ->
+                    AppIcons.History(Modifier.size(18.dp), tint)
                 }
+                createAction?.invoke()
             }
-        )
-    }
+        }
+    )
     SectionFeatureCard(
         title = "Come si vota",
         description = if (section == 0) {
@@ -121,7 +117,9 @@ internal fun PollNavigation(
         } else {
             "Metti le opzioni in ordine, dalla tua preferita all’ultima."
         },
-        modifier = Modifier.padding(horizontal = horizontalPadding).padding(bottom = AppTheme.Space12),
+        modifier = Modifier
+            .padding(horizontal = horizontalPadding)
+            .padding(top = AppTheme.Space16, bottom = AppTheme.Space12),
         icon = {
             if (AppTheme.isNothing) {
                 circolareplus.design.NothingDotIcon(NothingSymbol.POLL, Modifier.size(24.dp))

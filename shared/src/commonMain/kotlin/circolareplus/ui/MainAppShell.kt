@@ -3178,6 +3178,8 @@ fun MainAppShell(
     // circolari aperte accanto alla lista e bacheca su due colonne (vedi PlatformInsets.kt).
     val useRail = maxWidth >= circolareplus.design.RailMinWidth && maxHeight >= circolareplus.design.RailMinHeight
     val twoPane = useRail && maxWidth >= circolareplus.design.TwoPaneMinWidth
+    val useDesktopSidebar = useRail && maxWidth >= circolareplus.design.DesktopSidebarMinWidth
+    val railInset = if (useDesktopSidebar) DesktopSidebarWidth else RailInset
     // Circolari e dettaglio affiancati: solo nella sezione Circolari della tab Classe.
     val circularsPane = twoPane && classSection == ClassSection.CIRCULARS && !isClassSearchOpen
     // Una visita alla sezione segna come viste le notifiche di sondaggi, posti, bacheca o pere presenti in quel momento.
@@ -3577,7 +3579,7 @@ fun MainAppShell(
                         // le altre, che su schermi larghi vanno su due colonne, arrivano fino a
                         // MaxWideContentWidth.
                         if (!useRail) Modifier
-                        else Modifier.padding(start = RailInset).then(
+                        else Modifier.padding(start = railInset).then(
                             when {
                                 tab == MainTab.CLASS && circularsPane -> Modifier
                                 twoPane ->
@@ -4090,21 +4092,18 @@ fun MainAppShell(
                                         .fillMaxWidth()
                                         .background(AppTheme.BackgroundLight)
                                 ) {
-                                    Row(Modifier.fillMaxWidth().glassPageMotion().padding(horizontal = if(AppTheme.isNothing) 20.dp else AppTheme.Space16).padding(top = AppTheme.Space16, bottom = AppTheme.Space12), verticalAlignment = Alignment.CenterVertically) {
-                                        if(!AppTheme.isNothing) {
-                                            circolareplus.design.AilaBrandMark(size = 40.dp)
-                                            Spacer(Modifier.width(12.dp))
+                                    circolareplus.design.AilaScreenHeader(
+                                        title = "Classe",
+                                        action = {
+                                            circolareplus.design.AilaIconButton(
+                                                contentDescription = if (isClassSearchOpen) "Chiudi ricerca della classe" else "Cerca nella classe",
+                                                onClick = { isClassSearchOpen = !isClassSearchOpen }
+                                            ) { tint ->
+                                                if (isClassSearchOpen) AppIcons.Close(Modifier.size(20.dp), tint)
+                                                else AppIcons.Search(Modifier.size(20.dp), tint)
+                                            }
                                         }
-                                        Text(if(AppTheme.isNothing) "AILA / NOTHING" else "Classe", Modifier.weight(1f), style = if(AppTheme.isNothing) MaterialTheme.typography.labelMedium else MaterialTheme.typography.headlineSmall, color = if(AppTheme.isNothing) AppTheme.TextMuted else AppTheme.TextDark, maxLines=1, overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                        Spacer(Modifier.width(AppTheme.Space8))
-                                        circolareplus.design.AilaIconButton(
-                                            contentDescription=if(isClassSearchOpen) "Chiudi ricerca della classe" else "Cerca nella classe",
-                                            onClick={isClassSearchOpen=!isClassSearchOpen}
-                                        ) { tint ->
-                                            if(isClassSearchOpen) AppIcons.Close(Modifier.size(20.dp),tint)
-                                            else AppIcons.Search(Modifier.size(20.dp),tint)
-                                        }
-                                    }
+                                    )
                                     androidx.compose.animation.AnimatedVisibility(
                                         visible=!isClassSearchOpen,
                                         enter=androidx.compose.animation.expandVertically(circolareplus.design.ailaSpatialSpring()) + androidx.compose.animation.fadeIn(circolareplus.design.ailaFadeSpec(180)) + androidx.compose.animation.slideInVertically(initialOffsetY={-it/8}),
@@ -4615,7 +4614,14 @@ fun MainAppShell(
                 // shellRoute). Si nasconde quando c'e' la tastiera, per non galleggiarci sopra.
                 // Tablet e iPad: barra laterale a sinistra, sempre visibile (la tastiera non la
                 // copre).
-                if (useRail) {
+                if (useDesktopSidebar) {
+                    DesktopNavigationSidebar(
+                        selectedTab = selectedTab,
+                        unreadTabs = unreadTabs,
+                        onSelect = { selectedTab = it },
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    )
+                } else if (useRail) {
                     FloatingTabRail(
                         selectedTab = selectedTab,
                         unreadTabs = unreadTabs,
@@ -8511,8 +8517,130 @@ private fun Modifier.tabBarSurface(
     }
 )
 
-/** Spazio a sinistra occupato dalla barra laterale (margine + barra + distacco dal contenuto). */
+/** Spazio a sinistra occupato dalla barra laterale su tablet medi. */
 private val RailInset = 104.dp
+
+/** Larghezza della sidebar fissa su PC / schermi desktop (>= DesktopSidebarMinWidth). */
+private val DesktopSidebarWidth = 224.dp
+
+/**
+ * Sidebar di navigazione fissa per PC / desktop: ancorata a tutta altezza a sinistra con marchio
+ * in cima, voci orizzontali con icona ed etichetta chiara e separatore sottile dal contenuto.
+ */
+@Composable
+private fun DesktopNavigationSidebar(
+    selectedTab: MainTab,
+    unreadTabs: Set<MainTab>,
+    onSelect: (MainTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val desktopOrder = remember {
+        listOf(MainTab.HOME, MainTab.CALENDAR, MainTab.CLASS, MainTab.POLLS, MainTab.SEATMAP)
+    }
+    Row(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(DesktopSidebarWidth)
+            .background(if (AppTheme.isNothing) AppTheme.BackgroundLight else AppTheme.SurfaceWhite)
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom))
+                .padding(horizontal = AppTheme.Space12, vertical = AppTheme.Space20),
+            verticalArrangement = Arrangement.spacedBy(AppTheme.Space4)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppTheme.Space8)
+                    .padding(bottom = AppTheme.Space16),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12)
+            ) {
+                circolareplus.design.AilaBrandMark(size = 36.dp)
+                Text(
+                    text = if (AppTheme.isNothing) "AILA / NOTHING" else "AILA",
+                    style = if (AppTheme.isNothing) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppTheme.TextDark,
+                    maxLines = 1
+                )
+            }
+            HorizontalDivider(
+                color = AppTheme.Hairline,
+                modifier = Modifier.padding(horizontal = AppTheme.Space8).padding(bottom = AppTheme.Space12)
+            )
+            desktopOrder.forEach { tab ->
+                val selected = tab == selectedTab
+                val hasUnread = tab in unreadTabs
+                val activeBg = when {
+                    AppTheme.isNothing -> AppTheme.TextDark
+                    AppTheme.isGlass -> AppTheme.GlassSelectionTint
+                    else -> AppTheme.SelectionContainer
+                }
+                val ink = when {
+                    selected && AppTheme.isNothing -> AppTheme.BackgroundLight
+                    selected && AppTheme.isGlass -> AppTheme.PrimaryBlue
+                    selected -> AppTheme.OnSelection
+                    else -> AppTheme.TextMuted
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) activeBg else Color.Transparent)
+                        .clickable(onClick = { onSelect(tab) })
+                        .semantics {
+                            contentDescription = tab.title
+                            role = Role.Tab
+                            this.selected = selected
+                            if (hasUnread) stateDescription = "Da leggere"
+                        }
+                        .padding(horizontal = AppTheme.Space12),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12)
+                ) {
+                    val iconModifier = Modifier.size(20.dp)
+                    when (tab) {
+                        MainTab.HOME -> AppIcons.Home(modifier = iconModifier, color = ink)
+                        MainTab.CALENDAR -> AppIcons.Calendar(modifier = iconModifier, color = ink)
+                        MainTab.CLASS -> AppIcons.Document(modifier = iconModifier, color = ink)
+                        MainTab.SEATMAP -> AppIcons.Chair(modifier = iconModifier, color = ink)
+                        MainTab.POLLS -> AppIcons.Poll(modifier = iconModifier, color = ink)
+                    }
+                    Text(
+                        text = if (tab == MainTab.SEATMAP) "Mappa Posti" else tab.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = ink,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (hasUnread) {
+                        Box(
+                            Modifier
+                                .size(7.dp)
+                                .background(
+                                    if (selected && AppTheme.isNothing) AppTheme.BackgroundLight else AppTheme.PrimaryBlue,
+                                    androidx.compose.foundation.shape.CircleShape
+                                )
+                        )
+                    }
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(1.dp)
+                .background(AppTheme.Hairline)
+        )
+    }
+}
 
 /** Larghezza della lista delle circolari quando la circolare aperta le sta accanto. */
 private val CircularsListPaneWidth = 400.dp

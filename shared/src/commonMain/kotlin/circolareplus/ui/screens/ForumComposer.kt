@@ -34,20 +34,17 @@ internal fun ForumIntroduction(busy: Boolean, onCreate: () -> Unit, onRules: () 
         }
         return
     }
-    Column(Modifier.fillMaxWidth().communitySurface(RoundedCornerShape(28.dp),MaterialTheme.colorScheme.tertiary).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).background(MaterialTheme.colorScheme.tertiary.copy(alpha = .18f), RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) { AppIcons.ChatBubble(Modifier.size(24.dp), MaterialTheme.colorScheme.tertiary) }
-            Spacer(Modifier.width(12.dp))
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = AppTheme.TextDark)
-        }
-        Text(description, style = MaterialTheme.typography.bodyLarge, color = AppTheme.TextMuted)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    SectionFeatureCard(
+        title = title,
+        description = description,
+        icon = { AppIcons.ChatBubble(Modifier.size(24.dp), MaterialTheme.colorScheme.tertiary) },
+        actions = {
             circolareplus.design.AilaActionButton(onClick = onCreate, enabled = !busy, modifier = Modifier.weight(1f), shape = RoundedCornerShape(18.dp)) {
                 AppIcons.Plus(Modifier.size(18.dp), MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(6.dp)); Text(createLabel)
             }
             circolareplus.design.AilaTextButton(onClick = onRules) { Text("Come funziona") }
         }
-    }
+    )
 }
 
 @Composable

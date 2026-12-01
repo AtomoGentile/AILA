@@ -113,7 +113,7 @@ fun BoardScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = if(AppTheme.isNothing) 20.dp else AppTheme.Space16)
-            .padding(top = AppTheme.Space16)
+            .padding(top = AppTheme.Space4)
     ) {
         ForumIntroduction(false, onCreateProposalClick, {showHelp=true}, title="Bacheca",
             description="Fai una proposta oppure vota e commenta quelle dei compagni.", createLabel="Nuova proposta")
