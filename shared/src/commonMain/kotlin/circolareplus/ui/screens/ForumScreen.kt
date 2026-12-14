@@ -677,7 +677,7 @@ fun ForumScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(horizontal = gutter)
-                    .padding(top = 12.dp)
+                    .padding(top = if (inline) AppTheme.Space4 else AppTheme.Space16)
             ) {
                 ForumIntroduction(busy, onCreate = { creating = true }, onRules = { showRules = true })
                 Spacer(Modifier.height(12.dp))

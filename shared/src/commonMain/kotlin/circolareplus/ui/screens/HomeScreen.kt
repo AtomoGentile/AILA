@@ -164,23 +164,34 @@ fun HomeScreen(
         val briefAllowed = circolareplus.ai.AcaPolicyState.preferences.let {
             it.aiEnabled && it.acaEnabled && it.nudgesEnabled && "NOW_NUDGE" in it.services
         }
+        val showBrief = briefAllowed || briefItems.any { it.kind == circolareplus.data.remote.dto.AilaBriefKind.BUREAUCRACY }
         HomeHeroPanel(
             studentFirstName = studentFirstName,
             onNavigateToSearch = onNavigateToSearch,
             shortcuts = shortcuts,
-            profileEntry = profileEntry
+            profileEntry = profileEntry,
+            wide = wide,
+            horizontalPadding = homeGutter
         )
 
-        if (briefAllowed || briefItems.any { it.kind == circolareplus.data.remote.dto.AilaBriefKind.BUREAUCRACY }) {
-            AilaBriefCard(briefItems, onDismissBrief, onOpenBrief, onPlanStudy, briefLoading, briefError, onRefreshBrief,
-                Modifier
-                    .padding(horizontal = homeGutter)
-                    .padding(top = 18.dp, bottom = 4.dp)
-                    ,
+        val briefCard: @Composable (Modifier) -> Unit = { cardModifier ->
+            AilaBriefCard(
+                briefItems, onDismissBrief, onOpenBrief, onPlanStudy, briefLoading, briefError, onRefreshBrief,
+                cardModifier,
                 subjectColorsRevision = subjectColorsRevision,
                 subjectColorsEnabled = subjectColorsEnabled,
                 subjectColorOverrides = subjectColorOverrides,
-                conflicts = briefConflicts, onOpenConflict = { onEventClick(it.first) })
+                conflicts = briefConflicts,
+                onOpenConflict = { onEventClick(it.first) }
+            )
+        }
+
+        if (!wide && showBrief) {
+            briefCard(
+                Modifier
+                    .padding(horizontal = homeGutter)
+                    .padding(top = 18.dp, bottom = 4.dp)
+            )
         }
 
         val latestSection: @Composable () -> Unit = {
@@ -239,64 +250,73 @@ fun HomeScreen(
         }
         val bottomPadding = AppTheme.Space24 + circolareplus.design.LocalBottomBarPadding.current
         if (wide) {
-            // Tablet e iPad larghi: ultime circolari a sinistra e prossimi eventi a destra, poi le
-            // scorciatoie affiancate su tutta la larghezza.
-            Column(
+            // PC e tablet larghi: dashboard ordinata a due colonne bilanciate.
+            // Sinistra: AILA Brief + Scorciatoie (evita righe lunghe quanto tutto il monitor).
+            // Destra: Prossimi eventi + Ultime circolari, subito visibili sopra la piega.
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = homeGutter)
-                    .padding(top = sectionGap, bottom = bottomPadding),
-                verticalArrangement = Arrangement.spacedBy(AppTheme.Space24)
+                    .padding(top = AppTheme.Space20, bottom = bottomPadding),
+                horizontalArrangement = Arrangement.spacedBy(AppTheme.Space20),
+                verticalAlignment = Alignment.Top
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(AppTheme.Space20)) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        AilaSectionTitle(
-                            text = "Ultime circolari",
-                            actionText = "Vedi tutte",
-                            onActionClick = onNavigateToCirculars,
-                            modifier = Modifier.ailaAppear(0)
-                        )
-                        Spacer(modifier = Modifier.height(AppTheme.Space12))
-                        RecentCircularsCard(
-                            circulars = recentCirculars,
-                            onCircularClick = onNavigateToCircularDetail,
-                            isLoading = isCircularsLoading,
-                            modifier = Modifier.ailaAppear(1)
-                        )
+                if (showBrief) {
+                    Column(
+                        modifier = Modifier.weight(1.15f),
+                        verticalArrangement = Arrangement.spacedBy(AppTheme.Space20)
+                    ) {
+                        briefCard(Modifier)
+                        Column { shortcutsSection() }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        eventsSection()
-                    }
-                }
-                Column {
-                    AilaSectionTitle(text = "Scorciatoie", modifier = Modifier.ailaAppear(3))
-                    Spacer(modifier = Modifier.height(AppTheme.Space12))
-                    Row(horizontalArrangement = Arrangement.spacedBy(AppTheme.Space20)) {
-                        AilaCard(modifier = Modifier.weight(1f).ailaAppear(4)) {
-                            AilaListRow(
-                                title = "Sondaggi",
-                                subtitle = "Date delle interrogazioni e opzioni da mettere in ordine",
-                                tint = AppTheme.TertiaryContainer,
-                                onClick = onNavigateToPolls,
-                                icon = {
-                                    AppIcons.Poll(modifier = Modifier.size(21.dp), color = AppTheme.OnTertiaryContainer)
-                                }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(AppTheme.Space20)
+                    ) {
+                        Column { eventsSection() }
+                        Column {
+                            AilaSectionTitle(
+                                text = "Ultime circolari",
+                                actionText = "Vedi tutte",
+                                onActionClick = onNavigateToCirculars,
+                                modifier = Modifier.ailaAppear(0)
+                            )
+                            Spacer(modifier = Modifier.height(AppTheme.Space12))
+                            RecentCircularsCard(
+                                circulars = recentCirculars,
+                                onCircularClick = onNavigateToCircularDetail,
+                                isLoading = isCircularsLoading,
+                                modifier = Modifier.ailaAppear(1)
                             )
                         }
-                        AilaCard(modifier = Modifier.weight(1f).ailaAppear(5)) {
-                            AilaListRow(
-                                title = "Bacheca della classe",
-                                subtitle = if (openProposalsCount > 0)
-                                    "$openProposalsCount proposte da leggere e votare"
-                                else
-                                    "Proponi un'idea e falla votare ai compagni",
-                                tint = AppTheme.SecondaryContainer,
-                                onClick = onNavigateToBoard,
-                                icon = {
-                                    AppIcons.ChatBubble(modifier = Modifier.size(21.dp), color = AppTheme.OnSecondaryContainer)
-                                }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(AppTheme.Space20)
+                    ) {
+                        Column {
+                            AilaSectionTitle(
+                                text = "Ultime circolari",
+                                actionText = "Vedi tutte",
+                                onActionClick = onNavigateToCirculars,
+                                modifier = Modifier.ailaAppear(0)
+                            )
+                            Spacer(modifier = Modifier.height(AppTheme.Space12))
+                            RecentCircularsCard(
+                                circulars = recentCirculars,
+                                onCircularClick = onNavigateToCircularDetail,
+                                isLoading = isCircularsLoading,
+                                modifier = Modifier.ailaAppear(1)
                             )
                         }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(AppTheme.Space20)
+                    ) {
+                        Column { eventsSection() }
+                        Column { shortcutsSection() }
                     }
                 }
             }
@@ -417,35 +437,47 @@ private fun HomeHeroPanel(
     studentFirstName: String,
     onNavigateToSearch: () -> Unit,
     shortcuts: HomeShortcuts,
-    profileEntry: AilaProfileEntry?
+    profileEntry: AilaProfileEntry?,
+    wide: Boolean = false,
+    horizontalPadding: androidx.compose.ui.unit.Dp = AppTheme.Space16
 ) {
+    val heroShape = when {
+        wide -> RoundedCornerShape(28.dp)
+        AppTheme.isGlass -> {
+            val top = circolareplus.platform.displayCornerRadius()
+            RoundedCornerShape(topStart = top, topEnd = top, bottomStart = 32.dp, bottomEnd = 32.dp)
+        }
+        else -> RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            // Liquid Glass: pannello di vetro vero (lo stesso delle card: velo chiaro, bagliore in
-            // alto, bordo speculare), che lascia vedere lo sfondo a macchie invece di coprirlo con
-            // un colore suo. Il gradiente colorato di prima sembrava un giocattolo.
             .then(
-                // In alto gli angoli seguono la curva dello schermo del telefono: squadrati, il
-                // bordo di luce e il riflesso in alto a sinistra finivano tagliati dalla curva.
-                if (AppTheme.isGlass) {
-                    val top = circolareplus.platform.displayCornerRadius()
-                    Modifier.ailaGlassSurface(
-                        RoundedCornerShape(topStart = top, topEnd = top, bottomStart = 32.dp, bottomEnd = 32.dp)
-                    )
-                }
+                if (wide) Modifier
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .padding(horizontal = horizontalPadding)
+                    .padding(top = AppTheme.Space20)
                 else Modifier
-                    .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
-                    .background(AppTheme.HeroGradient)
             )
-            // Il pannello passa sotto la barra di stato (ora, Wi-Fi): prima sopra restava una
-            // striscia del colore di fondo, staccata dal pannello.
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-            .padding(horizontal = AppTheme.Space20)
-            .padding(top = AppTheme.Space24, bottom = AppTheme.Space24)
+            .then(
+                if (AppTheme.isGlass) {
+                    Modifier.ailaGlassSurface(heroShape)
+                } else {
+                    Modifier
+                        .clip(heroShape)
+                        .background(AppTheme.HeroGradient)
+                }
+            )
+            .then(
+                if (!wide) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                else Modifier
+            )
+            .padding(horizontal = if (wide) AppTheme.Space24 else AppTheme.Space20)
+            .padding(
+                top = if (wide) AppTheme.Space20 else AppTheme.Space24,
+                bottom = if (wide) AppTheme.Space20 else AppTheme.Space24
+            )
     ) {
-        // Saluto a sinistra, azioni a destra (ricerca, notifiche, avatar). Il logo qui non
-        // c'e': sul pannello della Home era di troppo (richiesta di Simone).
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -454,13 +486,11 @@ private fun HomeHeroPanel(
                 text = "Ciao, $studentFirstName",
                 style = MaterialTheme.typography.headlineMedium,
                 color = AppTheme.OnHeroPrimary,
-                // Fino a due righe: sugli iPhone piccoli, con tre pulsanti accanto, il nome veniva tagliato.
                 maxLines = 2,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(AppTheme.Space12))
-            // Lente e campanella: la ricerca globale prima non aveva alcun punto d'ingresso.
             Row(horizontalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
                 HeroIconButton(contentDescription = "Cerca", onClick = onNavigateToSearch) {
                     AppIcons.Search(modifier = Modifier.size(21.dp), color = AppTheme.OnHeroPrimary)
@@ -471,9 +501,9 @@ private fun HomeHeroPanel(
             }
         }
 
-        Spacer(modifier = Modifier.height(AppTheme.Space24))
+        Spacer(modifier = Modifier.height(if (wide) AppTheme.Space16 else AppTheme.Space24))
 
-        HomeShortcutRow(shortcuts)
+        HomeShortcutRow(shortcuts, compactHorizontal = wide)
     }
 }
 
@@ -486,10 +516,30 @@ internal data class HomeShortcuts(
 )
 
 @Composable
-internal fun HomeShortcutRow(shortcuts: HomeShortcuts) {
+internal fun HomeShortcutRow(shortcuts: HomeShortcuts, compactHorizontal: Boolean = false) {
     val tablet = circolareplus.design.isTabletWidth()
     val nothing = AppTheme.isNothing
     val iconColor = if (nothing) AppTheme.TextDark else AppTheme.OnHeroPrimary
+    if (compactHorizontal) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12)
+        ) {
+            HomeQuickPill("Classe", Modifier.weight(1f), shortcuts.openClass, "class" in shortcuts.unreadMenus) {
+                AppIcons.People(Modifier.size(19.dp), iconColor)
+            }
+            HomeQuickPill("Burocrazia", Modifier.weight(1f), shortcuts.openBureaucracy, "bureaucracy" in shortcuts.unreadMenus) {
+                AppIcons.Document(Modifier.size(19.dp), iconColor)
+            }
+            HomeQuickPill("Gita", Modifier.weight(1f), shortcuts.openTrip, "gita" in shortcuts.unreadMenus) {
+                AppIcons.Bus(Modifier.size(19.dp), iconColor)
+            }
+            HomeQuickPill("Notifiche", Modifier.weight(1f), shortcuts.openNotifications, "notifications" in shortcuts.unreadMenus) {
+                AppIcons.Bell(Modifier.size(19.dp), iconColor)
+            }
+        }
+        return
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(if (tablet) AppTheme.Space16 else AppTheme.Space8)
@@ -506,6 +556,66 @@ internal fun HomeShortcutRow(shortcuts: HomeShortcuts) {
         }
         HomeQuickIcon("Notifiche", tile, shortcuts.openNotifications, "notifications" in shortcuts.unreadMenus) {
             AppIcons.Bell(Modifier.size(22.dp), iconColor)
+        }
+    }
+}
+
+/** Pillola orizzontale compatta per la riga rapida su PC/desktop: sfrutta l'intera larghezza senza vuoti. */
+@Composable
+private fun HomeQuickPill(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    hasUnread: Boolean = false,
+    icon: @Composable () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val glass = AppTheme.isGlass
+    val nothing = AppTheme.isNothing
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = modifier
+            .height(48.dp)
+            .clip(shape)
+            .then(
+                if (glass) Modifier
+                    .ailaGlassSurface(shape)
+                    .ailaGlassOverlay(interactionSource, tint = AppTheme.PrimaryBlue)
+                else Modifier
+                    .background(if (nothing) AppTheme.TrackFill else heroTonalFill)
+                    .then(
+                        if (nothing) Modifier
+                        else Modifier.ailaGlassOverlay(interactionSource, tint = Color.White.copy(alpha = 0.22f))
+                    )
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .then(if (hasUnread) Modifier.semantics { stateDescription = "Da leggere" } else Modifier)
+            .padding(horizontal = AppTheme.Space12),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        icon()
+        Spacer(modifier = Modifier.width(AppTheme.Space8))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Medium,
+            color = if (nothing) AppTheme.TextDark else AppTheme.OnHeroPrimary,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
+        if (hasUnread) {
+            Spacer(modifier = Modifier.width(6.dp))
+            Box(
+                Modifier
+                    .size(7.dp)
+                    .background(if (nothing) AppTheme.PrimaryBlue else Color.White, CircleShape)
+            )
         }
     }
 }

@@ -56,8 +56,11 @@ val RailMinHeight = 480.dp
  */
 val TwoPaneMinWidth = 840.dp
 
-/** Larghezza massima del contenuto a due colonne (bacheca su schermi larghi). */
-val MaxWideContentWidth = 1160.dp
+/** Larghezza massima del contenuto a due colonne (dashboard PC e schermi larghi). */
+val MaxWideContentWidth = 1240.dp
+
+/** Da questa larghezza (PC / schermi desktop) la barra laterale diventa una sidebar fissa con etichette. */
+val DesktopSidebarMinWidth = 1080.dp
 
 /**
  * true quando la finestra e' larga da tablet (da [RailMinWidth]). Serve ai controlli nati per il

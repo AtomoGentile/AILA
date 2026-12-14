@@ -113,7 +113,8 @@ fun AilaScreenHeader(
                     end = AppTheme.Space16,
                     top = AppTheme.Space20,
                     bottom = AppTheme.Space16
-                ),
+                )
+                .heightIn(min = 44.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (showBrand) {
