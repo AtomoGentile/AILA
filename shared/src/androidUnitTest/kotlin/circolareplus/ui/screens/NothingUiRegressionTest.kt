@@ -65,7 +65,7 @@ class NothingUiRegressionTest {
             AilaTheme {
                 CompositionLocalProvider(LocalProfileEntry provides AilaProfileEntry("SB") {}) {
                 HomeScreen(studentFirstName = "Simone", calendarEvents = listOf(circolareplus.domain.model.CalendarEvent(
-                    "today", "Fisica · energia", circolareplus.util.today().toIso(),
+                    "upcoming", "Fisica · energia", circolareplus.util.today().plusDays(1).toIso(),
                     category=circolareplus.domain.model.CalendarEventCategory.INTERROGAZIONE)), onNavigateToCalendar = { destination = "calendar" },
                     onNavigateToClassRoster = { destination = "roster" })
                 }
