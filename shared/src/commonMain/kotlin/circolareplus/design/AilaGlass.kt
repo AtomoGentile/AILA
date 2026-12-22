@@ -28,7 +28,11 @@ import androidx.compose.ui.unit.dp
 
 /** Colore pieno di base dello sfondo Glass (serve dove occorre un colore opaco, es. Haze). */
 val AppTheme.GlassBase: Color
-    get() = if (isDarkMode) Color(0xFF020306) else Color(0xFFE9EEFA)
+    get() = when {
+        isChristmas -> if (isDarkMode) ChristmasPalette.GlassBaseDark else ChristmasPalette.GlassBaseLight
+        isDarkMode -> Color(0xFF020306)
+        else -> Color(0xFFE9EEFA)
+    }
 
 /**
  * Sfondo dell'app in Liquid Glass: colore di base e grandi macchie sfumate di colori diversi,
@@ -99,15 +103,27 @@ private fun CacheDrawScope.glassBackdrop(): GlassBackdrop {
     // Scuro come su iPhone: fondo quasi nero (lo "system background" di iOS e' nero puro), con
     // appena un alone del colore principale in alto. Il vetro scuro di iOS 26 non e' una lastra
     // grigia: e' quasi invisibile e si riconosce dal filo di luce sui bordi.
-    val stops = if (dark) {
-        arrayOf(
+    val christmas = AppTheme.isChristmas
+    val stops = when {
+        christmas && dark -> arrayOf(
+            0f to Color(0xFF4A0A14),
+            0.4f to Color(0xFF28060D),
+            0.8f to Color(0xFF1A0408),
+            1f to Color(0xFF100205)
+        )
+        christmas -> arrayOf(
+            0f to Color(0xFFF3B7C0),
+            0.4f to Color(0xFFF8D1D7),
+            0.8f to Color(0xFFFCE2E6),
+            1f to Color(0xFFF9D5DA)
+        )
+        dark -> arrayOf(
             0f to lerpColor(Color(0xFF000000), accent, 0.2f),
             0.4f to lerpColor(Color(0xFF05070D), secondary, 0.045f),
             0.8f to Color(0xFF03060A),
             1f to Color(0xFF010204)
         )
-    } else {
-        arrayOf(
+        else -> arrayOf(
             0f to lerpColor(Color(0xFFE6EDFF), accent, 0.36f),
             0.45f to lerpColor(Color(0xFFDDE1EB), secondary, 0.13f),
             0.8f to lerpColor(Color(0xFFE1E9EE), tertiary, 0.12f),
@@ -120,10 +136,17 @@ private fun CacheDrawScope.glassBackdrop(): GlassBackdrop {
         return Triple(Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), center = center, radius = r), r, center)
     }
     // Due soli bagliori molto larghi e tenui, per dare profondita' senza "macchie".
-    val glows = if (dark) {
-        listOf(glow(0.1f, 0.12f, 1.2f, accent.copy(alpha = 0.16f)), glow(0.95f, 0.6f, 1.1f, tertiary.copy(alpha = 0.10f)))
-    } else {
-        listOf(glow(0.1f, 0.12f, 1.2f, accent.copy(alpha = 0.18f)), glow(0.95f, 0.6f, 1.1f, tertiary.copy(alpha = 0.17f)))
+    val glows = when {
+        christmas && dark -> listOf(
+            glow(0.12f, 0.12f, 1.25f, ChristmasPalette.RedLight.copy(alpha = 0.28f)),
+            glow(0.92f, 0.65f, 1.05f, ChristmasPalette.GoldDark.copy(alpha = 0.10f))
+        )
+        christmas -> listOf(
+            glow(0.12f, 0.12f, 1.25f, ChristmasPalette.RedLight.copy(alpha = 0.22f)),
+            glow(0.92f, 0.65f, 1.05f, ChristmasPalette.GoldLight.copy(alpha = 0.14f))
+        )
+        dark -> listOf(glow(0.1f, 0.12f, 1.2f, accent.copy(alpha = 0.16f)), glow(0.95f, 0.6f, 1.1f, tertiary.copy(alpha = 0.10f)))
+        else -> listOf(glow(0.1f, 0.12f, 1.2f, accent.copy(alpha = 0.18f)), glow(0.95f, 0.6f, 1.1f, tertiary.copy(alpha = 0.17f)))
     }
     return GlassBackdrop(Brush.verticalGradient(*stops, startY = 0f, endY = h), glows)
 }

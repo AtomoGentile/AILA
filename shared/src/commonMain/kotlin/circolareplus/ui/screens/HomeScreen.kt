@@ -123,9 +123,9 @@ fun HomeScreen(
         allConflicts.filter { it.date in todayDate.toIso()..lastBriefDate }
     }
     val wide = circolareplus.design.LocalWideLayout.current
-    val nextEvents = remember(calendarEvents, wide, briefItems) {
+    val nextEvents = remember(calendarEvents, wide, briefItems, todayDate) {
         val events = calendarPreviewWithoutBriefDuplicates(calendarEvents, briefItems)
-        upcomingEvents(events, limit = if (wide) 6 else 3)
+        upcomingEvents(events, limit = if (wide) 6 else 3, todayDate = todayDate)
     }
     val recentCirculars = remember(circulars, wide, aiEnabled) {
         if (wide) circulars.sortedByDescending { it.number }.take(5) else emptyList()
@@ -478,18 +478,33 @@ private fun HomeHeroPanel(
                 bottom = if (wide) AppTheme.Space20 else AppTheme.Space24
             )
     ) {
+        if (AppTheme.isChristmas) {
+            circolareplus.design.ChristmasGarlandDecoration(
+                modifier = Modifier.padding(bottom = AppTheme.Space4)
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Ciao, $studentFirstName",
-                style = MaterialTheme.typography.headlineMedium,
-                color = AppTheme.OnHeroPrimary,
-                maxLines = 2,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (AppTheme.isChristmas) {
+                    circolareplus.design.ChristmasMiniTreeIcon(
+                        modifier = Modifier.size(28.dp).padding(end = AppTheme.Space4)
+                    )
+                    Spacer(modifier = Modifier.width(AppTheme.Space4))
+                }
+                Text(
+                    text = "Ciao, $studentFirstName",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = AppTheme.OnHeroPrimary,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
             Spacer(modifier = Modifier.width(AppTheme.Space12))
             Row(horizontalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
                 HeroIconButton(contentDescription = "Cerca", onClick = onNavigateToSearch) {
@@ -819,16 +834,19 @@ private fun HomeQuickIcon(
  * Gli eventi che non sono ancora iniziati, dal piu' vicino, al massimo [limit].
  *
  * Un evento senza data leggibile si scarta: meglio non mostrarlo che metterlo fra i prossimi a
- * caso. Uno di oggi senza ora resta finche' dura la giornata, uno con ora sparisce quando l'ora
- * e' passata.
+ * caso. Gli eventi di oggi senza ora non compaiono nei prossimi eventi (evita che restino visibili
+ * anche dopo averli fatti in giornata), mentre quelli con ora spariscono non appena l'ora arriva.
  */
-internal fun upcomingEvents(events: List<CalendarEvent>, limit: Int): List<CalendarEvent> {
-    val todayDate = today()
+internal fun upcomingEvents(
+    events: List<CalendarEvent>,
+    limit: Int,
+    todayDate: circolareplus.util.CivilDate = today(),
+    nowMinutes: Int = nowMinutesOfDay()
+): List<CalendarEvent> {
     val todayKey = todayDate.year * 10_000 + todayDate.month * 100 + todayDate.day
-    val nowMinutes = nowMinutesOfDay()
 
     return events
-        .filter{it.isRelevantToMe!=false}
+        .filter { it.isRelevantToMe != false }
         .mapNotNull { event ->
             val date = parseIsoDate(event.date.take(10).trim()) ?: return@mapNotNull null
             val dayKey = date.year * 10_000 + date.month * 100 + date.day
@@ -836,8 +854,8 @@ internal fun upcomingEvents(events: List<CalendarEvent>, limit: Int): List<Calen
             val isUpcoming = when {
                 dayKey > todayKey -> true
                 dayKey < todayKey -> false
-                minutes == null -> true
-                else -> minutes >= nowMinutes
+                minutes == null -> false
+                else -> minutes > nowMinutes
             }
             if (isUpcoming) Triple(event, dayKey, minutes ?: -1) else null
         }

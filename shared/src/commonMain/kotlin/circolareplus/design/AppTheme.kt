@@ -111,16 +111,54 @@ object AppTheme {
     var accent by mutableStateOf(AilaAccent.Default)
     var secondaryAccent by mutableStateOf(AilaAccent.VIOLET)
     var tertiaryAccent by mutableStateOf(AilaAccent.TEAL)
-    val SecondaryContainer get() = if (isNothing) TrackFill else Color(if(isDarkMode) secondaryAccent.containerDark else secondaryAccent.containerLight)
-    val OnSecondaryContainer get() = if (isNothing) TextDark else Color(if(isDarkMode) secondaryAccent.onContainerDark else secondaryAccent.onContainerLight)
+    /**
+     * Override interno per test del tema natalizio senza dipendere dall'orologio di sistema.
+     * Se null, si usa [isChristmasSeason].
+     */
+    internal var christmasSeasonOverride by mutableStateOf<Boolean?>(null)
 
-    val TertiaryContainer get() = if (isNothing) TrackFill else Color(if (isDarkMode) tertiaryAccent.containerDark else tertiaryAccent.containerLight)
-    val OnTertiaryContainer get() = if (isNothing) TextDark else Color(if (isDarkMode) tertiaryAccent.onContainerDark else tertiaryAccent.onContainerLight)
+    /** Tema natalizio attivo: solo con stile [UiStyle.AUTO] nel periodo natalizio (1 dic - 6 gen). */
+    val isChristmas: Boolean
+        get() = uiStyle == UiStyle.AUTO && (christmasSeasonOverride ?: isChristmasSeason())
+
+    val SecondaryContainer get() = when {
+        isNothing -> TrackFill
+        isChristmas -> if (isDarkMode) ChristmasPalette.PineContainerDark else ChristmasPalette.PineContainerLight
+        else -> Color(if (isDarkMode) secondaryAccent.containerDark else secondaryAccent.containerLight)
+    }
+    val OnSecondaryContainer get() = when {
+        isNothing -> TextDark
+        isChristmas -> if (isDarkMode) ChristmasPalette.OnPineContainerDark else ChristmasPalette.OnPineContainerLight
+        else -> Color(if (isDarkMode) secondaryAccent.onContainerDark else secondaryAccent.onContainerLight)
+    }
+
+    val TertiaryContainer get() = when {
+        isNothing -> TrackFill
+        isChristmas -> if (isDarkMode) ChristmasPalette.GoldContainerDark else ChristmasPalette.GoldContainerLight
+        else -> Color(if (isDarkMode) tertiaryAccent.containerDark else tertiaryAccent.containerLight)
+    }
+    val OnTertiaryContainer get() = when {
+        isNothing -> TextDark
+        isChristmas -> if (isDarkMode) ChristmasPalette.OnGoldContainerDark else ChristmasPalette.OnGoldContainerLight
+        else -> Color(if (isDarkMode) tertiaryAccent.onContainerDark else tertiaryAccent.onContainerLight)
+    }
 
     /** Primario, container e toni profondi del colore scelto (vedi [AilaAccent]). */
-    val AccentContainer get() = if (isNothing) TrackFill else Color(if (isDarkMode) accent.containerDark else accent.containerLight)
-    val OnAccentContainer get() = if (isNothing) TextDark else Color(if (isDarkMode) accent.onContainerDark else accent.onContainerLight)
-    val AccentDeep get() = if (isNothing) Color(0xFF171717) else Color(if (isDarkMode) accent.deepDark else accent.deepLight)
+    val AccentContainer get() = when {
+        isNothing -> TrackFill
+        isChristmas -> if (isDarkMode) ChristmasPalette.RedContainerDark else ChristmasPalette.RedContainerLight
+        else -> Color(if (isDarkMode) accent.containerDark else accent.containerLight)
+    }
+    val OnAccentContainer get() = when {
+        isNothing -> TextDark
+        isChristmas -> if (isDarkMode) ChristmasPalette.OnRedContainerDark else ChristmasPalette.OnRedContainerLight
+        else -> Color(if (isDarkMode) accent.onContainerDark else accent.onContainerLight)
+    }
+    val AccentDeep get() = when {
+        isNothing -> Color(0xFF171717)
+        isChristmas -> if (isDarkMode) ChristmasPalette.RedDeepDark else ChristmasPalette.RedDeepLight
+        else -> Color(if (isDarkMode) accent.deepDark else accent.deepLight)
+    }
 
     /** true = Liquid Glass, false = Material Expressive (con AUTO decide la piattaforma). */
     val isGlass: Boolean
@@ -167,13 +205,22 @@ object AppTheme {
     // --- Colori brand -------------------------------------------------------------------------
     // Expressive usa il "tono 40" del blu AILA (piu' profondo, come i primari di Material) in
     // chiaro; in scuro resta il blu luminoso, che regge il testo bianco sopra.
-    val PrimaryBlue get() = if (isNothing) Color(if (isDarkMode) 0xFFFF544A else 0xFFCE2027) else if (accent == AilaAccent.BLUE) {
-        style(Color(0xFF3B82F6), Color(0xFF0A84FF), Color(0xFF2F5BD3), Color(0xFF5A8CFF))
-    } else {
-        Color(if (isDarkMode) accent.primaryDark else accent.primaryLight)
+    val PrimaryBlue get() = when {
+        isNothing -> Color(if (isDarkMode) 0xFFFF544A else 0xFFCE2027)
+        isChristmas -> if (isDarkMode) ChristmasPalette.RedDark else ChristmasPalette.RedLight
+        accent == AilaAccent.BLUE -> style(Color(0xFF3B82F6), Color(0xFF0A84FF), Color(0xFF2F5BD3), Color(0xFF5A8CFF))
+        else -> Color(if (isDarkMode) accent.primaryDark else accent.primaryLight)
     }
-    val SecondaryIndigo get() = if (isNothing) TextDark else Color(if(isDarkMode) secondaryAccent.primaryDark else secondaryAccent.primaryLight)
-    val AccentCyan get() = if (isNothing) TextMuted else Color(if(isDarkMode) tertiaryAccent.primaryDark else tertiaryAccent.primaryLight)
+    val SecondaryIndigo get() = when {
+        isNothing -> TextDark
+        isChristmas -> if (isDarkMode) ChristmasPalette.PineDark else ChristmasPalette.PineLight
+        else -> Color(if (isDarkMode) secondaryAccent.primaryDark else secondaryAccent.primaryLight)
+    }
+    val AccentCyan get() = when {
+        isNothing -> TextMuted
+        isChristmas -> if (isDarkMode) ChristmasPalette.GoldDark else ChristmasPalette.GoldLight
+        else -> Color(if (isDarkMode) tertiaryAccent.primaryDark else tertiaryAccent.primaryLight)
+    }
     val OnPrimaryButton get() = if (isNothing) BackgroundLight else contrastingAccentInk(PrimaryBlue)
 
     // --- Superfici e testo -------------------------------------------------------------------
@@ -181,28 +228,48 @@ object AppTheme {
     // "label" di Apple. Expressive: i ruoli "surface" di Material 3 generati dal blu AILA.
     // Glass: trasparente — lo sfondo vero e' ailaGlassBackdrop (macchie di colore), dipinto una
     // volta sola dietro a tutta l'app; le schermate lo lasciano vedere.
-    val BackgroundLight get() = if (isNothing) Color(if(isDarkMode) 0xFF090909 else 0xFFF4F4F2) else style(Color.Transparent, Color.Transparent, Color(0xFFF9F9FF), Color(0xFF111318))
+    val BackgroundLight get() = when {
+        isNothing -> Color(if (isDarkMode) 0xFF090909 else 0xFFF4F4F2)
+        isChristmas -> style(Color.Transparent, Color.Transparent, ChristmasPalette.BackgroundLight, ChristmasPalette.BackgroundDark)
+        else -> style(Color.Transparent, Color.Transparent, Color(0xFFF9F9FF), Color(0xFF111318))
+    }
     /** I dialoghi a schermo intero coprono la pagina sottostante anche in Glass. */
     val FullScreenDialogSurface get() = if (isGlass) GlassBase else BackgroundLight
     /** Superfici opache: intestazioni, campi, dialoghi. */
-    val SurfaceWhite get() = if (isNothing) Color(if(isDarkMode) 0xFF171717 else 0xFFFFFFFF) else style(Color(0xFFFFFFFF), Color(0xFF1C1C1E), Color(0xFFFFFFFF), Color(0xFF1D2026))
+    val SurfaceWhite get() = when {
+        isNothing -> Color(if (isDarkMode) 0xFF171717 else 0xFFFFFFFF)
+        isChristmas -> style(Color(0xFFFFFFFF), ChristmasPalette.SurfaceDark, Color(0xFFFFFFFF), ChristmasPalette.SurfaceDark)
+        else -> style(Color(0xFFFFFFFF), Color(0xFF1C1C1E), Color(0xFFFFFFFF), Color(0xFF1D2026))
+    }
     val TextDark get() = if (isNothing) Color(if(isDarkMode) 0xFFF5F5F3 else 0xFF111111) else style(Color(0xFF0B0D12), Color(0xFFFFFFFF), Color(0xFF1A1C22), Color(0xFFE2E2E9))
     val TextMuted get() = if (isNothing) Color(if(isDarkMode) 0xFFAAAAAA else 0xFF666666) else style(Color(0xFF5F6470), Color(0x99EBEBF5), Color(0xFF44474F), Color(0xFFC4C6D0))
     val TextFaint get() = if (isNothing) Color(if(isDarkMode) 0xFF94948E else 0xFF6E6E68) else style(Color(0xFF8E929C), Color(0x66EBEBF5), Color(0xFF74777F), Color(0xFF8E9099))
     // Material: le righe divisorie hanno il colore dello sfondo, cosi' dentro le card tonali
     // diventano "stacchi" fra righe separate, come le liste segmentate di Android 16.
-    val Hairline get() = if (isNothing) Color(if(isDarkMode) 0xFF343434 else 0xFFE1E1DE) else style(Color(0x1F0B1B45), Color(0x99545458), Color(0xFFF9F9FF), Color(0xFF111318))
+    val Hairline get() = when {
+        isNothing -> Color(if (isDarkMode) 0xFF343434 else 0xFFE1E1DE)
+        isChristmas -> style(Color(0x1F5A0C1A), Color(0x996B2835), ChristmasPalette.BackgroundLight, ChristmasPalette.BackgroundDark)
+        else -> style(Color(0x1F0B1B45), Color(0x99545458), Color(0xFFF9F9FF), Color(0xFF111318))
+    }
     /** Bordo dei campi di testo (Material: "outline variant", visibile anche dove Hairline non c'e'). */
     val FieldOutline get() = if (isNothing) Color(if(isDarkMode) 0xFF484848 else 0xFFD0D0CC) else style(Color(0x1F0B1B45), Color(0x1FFFFFFF), Color(0xFFC4C6D0), Color(0xFF44474F))
     /** Fondo dei campi di testo: vetro in Glass, pieno in Expressive. */
-    val FieldSurface get() = if (isNothing) SurfaceWhite else style(Color(0x01FFFFFF), Color.White.copy(alpha = 0.002f), Color(0xFFFFFFFF), Color(0xFF1D2026))
+    val FieldSurface get() = when {
+        isNothing -> SurfaceWhite
+        isChristmas -> style(Color(0x01FFFFFF), Color.White.copy(alpha = 0.002f), Color(0xFFFFFFFF), ChristmasPalette.SurfaceDark)
+        else -> style(Color(0x01FFFFFF), Color.White.copy(alpha = 0.002f), Color(0xFFFFFFFF), Color(0xFF1D2026))
+    }
 
     // --- Card -----------------------------------------------------------------------------------
     /**
      * Fondo delle card. Glass: vetro bianco traslucido (in scuro un velo bianco al 10%) sopra lo
      * sfondo. Expressive: "surface container low", pieno e senza ombra.
      */
-    val CardSurface get() = if (isNothing) SurfaceWhite else style(Color(0x01FFFFFF), Color.White.copy(alpha = 0.002f), Color(0xFFF1F2FB), Color(0xFF1D2026))
+    val CardSurface get() = when {
+        isNothing -> SurfaceWhite
+        isChristmas -> style(Color(0x01FFFFFF), Color.White.copy(alpha = 0.002f), ChristmasPalette.CardLight, ChristmasPalette.CardDark)
+        else -> style(Color(0x01FFFFFF), Color.White.copy(alpha = 0.002f), Color(0xFFF1F2FB), Color(0xFF1D2026))
+    }
     /** Filo di luce sul bordo del vetro; in Expressive nessun bordo. */
     val CardBorder get() = if (isNothing) Hairline else style(Color(0x80FFFFFF), Color(0x12FFFFFF), Color.Transparent, Color.Transparent)
 
@@ -212,32 +279,54 @@ object AppTheme {
      * control di iOS. Expressive: il "secondary container" di Material, pieno.
      */
     val SelectionFill: Brush
-        get() = SolidColor(if (isNothing) TextDark else if (!isGlass && accent != AilaAccent.BLUE) AccentContainer
-            else style(Color(0xBFFFFFFF), Color(0x47FFFFFF), Color(0xFFD9E2FF), Color(0xFF34457A)))
-    val OnSelection get() = if (isNothing) BackgroundLight else if (!isGlass && accent != AilaAccent.BLUE) OnAccentContainer
-        else style(Color(0xFF0B0D12), Color(0xFFFFFFFF), Color(0xFF0B1B45), Color(0xFFDCE3FF))
+        get() = SolidColor(when {
+            isNothing -> TextDark
+            isChristmas && !isGlass -> AccentContainer
+            !isGlass && accent != AilaAccent.BLUE -> AccentContainer
+            else -> style(Color(0xBFFFFFFF), Color(0x47FFFFFF), Color(0xFFD9E2FF), Color(0xFF34457A))
+        })
+    val OnSelection get() = when {
+        isNothing -> BackgroundLight
+        isChristmas && !isGlass -> OnAccentContainer
+        !isGlass && accent != AilaAccent.BLUE -> OnAccentContainer
+        else -> style(Color(0xFF0B0D12), Color(0xFFFFFFFF), Color(0xFF0B1B45), Color(0xFFDCE3FF))
+    }
     /** Fondo del binario su cui scorre la selezione. */
-    val TrackFill get() = if (isNothing) Color(if(isDarkMode) 0xFF242424 else 0xFFE6E6E3) else style(Color(0x01FFFFFF), Color.White.copy(alpha = 0.002f), Color(0xFFE6E8F3), Color(0xFF282B32))
+    val TrackFill get() = when {
+        isNothing -> Color(if (isDarkMode) 0xFF242424 else 0xFFE6E6E3)
+        isChristmas -> style(Color(0x01FFFFFF), Color.White.copy(alpha = 0.002f), ChristmasPalette.TrackLight, ChristmasPalette.TrackDark)
+        else -> style(Color(0x01FFFFFF), Color.White.copy(alpha = 0.002f), Color(0xFFE6E8F3), Color(0xFF282B32))
+    }
 
     // --- Gradienti ----------------------------------------------------------------------------
     val HeroGradientTop get() = if (isNothing) Color(0xFF171717) else if (isDarkMode) Color(0xFF141C3A) else Color(0xFF1B2E7A)
     val HeroGradientMid get() = if (isNothing) Color(0xFF171717) else if (isDarkMode) Color(0xFF23408F) else Color(0xFF2F5BD8)
     val HeroGradientBottom get() = if (isNothing) Color(0xFF171717) else if (isDarkMode) Color(0xFF4B3AA8) else Color(0xFF7B4FE3)
     val HeroGradient: Brush
-        get() = if (isNothing) {
-            SolidColor(Color(0xFF171717))
-        } else if (isGlass) {
-            // Vetro chiaro, non un pannello colorato: il colore lo da' lo sfondo dietro. Il
-            // gradiente blu-viola pieno faceva l'app "giocattolo".
-            if (isDarkMode) Brush.verticalGradient(listOf(Color(0x02FFFFFF), Color(0x01FFFFFF)))
-            else Brush.verticalGradient(listOf(Color(0x05FFFFFF), Color(0x02FFFFFF)))
-        } else {
-            // Material Expressive: il pannello e' il primario "pieno" in due toni vicini, senza la
-            // virata al viola del gradiente di Glass.
-            if (accent == AilaAccent.BLUE) {
-                if (isDarkMode) Brush.linearGradient(listOf(Color(0xFF1B2F6E), Color(0xFF263F8C)))
-                else Brush.linearGradient(listOf(Color(0xFF2A52C4), Color(0xFF3A63D8)))
-            } else Brush.linearGradient(listOf(AccentDeep, lerpColor(AccentDeep, PrimaryBlue, 0.45f)))
+        get() = when {
+            isNothing -> SolidColor(Color(0xFF171717))
+            isChristmas && isGlass -> {
+                if (isDarkMode) Brush.verticalGradient(listOf(ChristmasPalette.RedDeepDark.copy(alpha = 0.55f), ChristmasPalette.RedDeepDark.copy(alpha = 0.25f)))
+                else Brush.verticalGradient(listOf(ChristmasPalette.RedLight.copy(alpha = 0.22f), ChristmasPalette.RedLight.copy(alpha = 0.08f)))
+            }
+            isChristmas -> {
+                if (isDarkMode) Brush.linearGradient(listOf(Color(0xFF4A0A14), Color(0xFF7A1424)))
+                else Brush.linearGradient(listOf(Color(0xFF8B1124), Color(0xFFB71C32), Color(0xFFD42A3E)))
+            }
+            isGlass -> {
+                // Vetro chiaro, non un pannello colorato: il colore lo da' lo sfondo dietro. Il
+                // gradiente blu-viola pieno faceva l'app "giocattolo".
+                if (isDarkMode) Brush.verticalGradient(listOf(Color(0x02FFFFFF), Color(0x01FFFFFF)))
+                else Brush.verticalGradient(listOf(Color(0x05FFFFFF), Color(0x02FFFFFF)))
+            }
+            else -> {
+                // Material Expressive: il pannello e' il primario "pieno" in due toni vicini, senza la
+                // virata al viola del gradiente di Glass.
+                if (accent == AilaAccent.BLUE) {
+                    if (isDarkMode) Brush.linearGradient(listOf(Color(0xFF1B2F6E), Color(0xFF263F8C)))
+                    else Brush.linearGradient(listOf(Color(0xFF2A52C4), Color(0xFF3A63D8)))
+                } else Brush.linearGradient(listOf(AccentDeep, lerpColor(AccentDeep, PrimaryBlue, 0.45f)))
+            }
         }
 
     /** Variante più profonda, per splash e onboarding. */
@@ -270,10 +359,16 @@ object AppTheme {
     // In tema scuro lo sfondo tenue diventa una velatura del colore e il segno si schiarisce,
     // altrimenti i riquadri chiarissimi sparerebbero luce in mezzo a una schermata scura.
     // Expressive: il blu e' il "primary container" di Material (piu' saturo del tenue di Glass).
-    val TintBlue get() = if (isNothing) AccentContainer else if (accent != AilaAccent.BLUE) AccentContainer
-        else style(Color(0xFFE8F0FF), Color(0xFF1B2A4A), Color(0xFFDCE3FF), Color(0xFF223A7A))
-    val TintBlueInk get() = if (isNothing) OnAccentContainer else if (accent != AilaAccent.BLUE) OnAccentContainer
-        else style(Color(0xFF1E40AF), Color(0xFF93C5FD), Color(0xFF0B1B45), Color(0xFFDCE3FF))
+    val TintBlue get() = when {
+        isNothing || isChristmas -> AccentContainer
+        accent != AilaAccent.BLUE -> AccentContainer
+        else -> style(Color(0xFFE8F0FF), Color(0xFF1B2A4A), Color(0xFFDCE3FF), Color(0xFF223A7A))
+    }
+    val TintBlueInk get() = when {
+        isNothing || isChristmas -> OnAccentContainer
+        accent != AilaAccent.BLUE -> OnAccentContainer
+        else -> style(Color(0xFF1E40AF), Color(0xFF93C5FD), Color(0xFF0B1B45), Color(0xFFDCE3FF))
+    }
     val TintViolet get() = if (isNothing) TrackFill else if (isDarkMode) Color(0xFF261F4A) else Color(0xFFF5F3FF)
     val TintVioletInk get() = if (isNothing) TextDark else if (isDarkMode) Color(0xFFC4B5FD) else Color(0xFF5B21B6)
     val TintAmber get() = if (isNothing) TrackFill else if (isDarkMode) Color(0xFF352A16) else Color(0xFFFFFBEB)
@@ -313,14 +408,25 @@ object AppTheme {
 
     // --- Superfici che erano scritte nelle schermate ------------------------------------------
     /** Pavimento sotto i banchi della mappa posti (Material "surface container"). */
-    val DeskFloor get() = if (isNothing) TrackFill else if (isDarkMode) Color(0xFF22252C) else Color(0xFFECEEF8)
+    val DeskFloor get() = when {
+        isNothing -> TrackFill
+        isChristmas -> if (isDarkMode) ChristmasPalette.DeskDark else ChristmasPalette.DeskLight
+        else -> if (isDarkMode) Color(0xFF22252C) else Color(0xFFECEEF8)
+    }
     /** Banco evidenziato nella mappa posti. */
     val DeskFocused get() = if (isDarkMode) Color(0xFF5C4200) else Color(0xFFFFDDB3)
     /** Riquadro pieno piu' marcato (Material "surface container highest"). */
-    val SurfaceContainerHighest get() = if (isNothing) TrackFill else if (isDarkMode) Color(0xFF2E3138) else Color(0xFFE1E3EE)
+    val SurfaceContainerHighest get() = when {
+        isNothing -> TrackFill
+        isChristmas -> if (isDarkMode) ChristmasPalette.HighestDark else ChristmasPalette.HighestLight
+        else -> if (isDarkMode) Color(0xFF2E3138) else Color(0xFFE1E3EE)
+    }
     /** Riempimento della voce scelta in Material: lo stesso di [SelectionFill], come colore. */
-    val SelectionContainer get() = if (isNothing) TextDark else if (accent != AilaAccent.BLUE) AccentContainer
-        else if (isDarkMode) Color(0xFF34457A) else Color(0xFFD9E2FF)
+    val SelectionContainer get() = when {
+        isNothing -> TextDark
+        isChristmas || accent != AilaAccent.BLUE -> AccentContainer
+        else -> if (isDarkMode) Color(0xFF34457A) else Color(0xFFD9E2FF)
+    }
     /** Riempimento della voce scelta in Liquid Glass sopra un binario. */
     val GlassSelectionTint get() = if (isDarkMode) Color(0x33FFFFFF) else Color(0x1A767680)
     /** Testo secondario e velo bianco su un gradiente scuro, uguali in ogni stile (splash, pannelli). */

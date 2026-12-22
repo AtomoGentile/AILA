@@ -258,9 +258,13 @@ fun AilaTheme(content: @Composable () -> Unit) {
                 else androidx.compose.foundation.LocalIndication.current
             androidx.compose.runtime.CompositionLocalProvider(
                 circolareplus.platform.LocalNothingGlyph provides glyph,
-                androidx.compose.foundation.LocalIndication provides indication,
-                content = content
-            )
+                androidx.compose.foundation.LocalIndication provides indication
+            ) {
+                content()
+                if (AppTheme.isChristmas) {
+                    ChristmasSnowfallOverlay()
+                }
+            }
         }
     }
 }
