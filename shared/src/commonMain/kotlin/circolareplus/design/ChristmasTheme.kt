@@ -1,18 +1,14 @@
 package circolareplus.design
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -20,6 +16,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import circolareplus.util.CivilDate
 import circolareplus.util.today
@@ -74,146 +71,380 @@ object ChristmasPalette {
     val GlassBaseDark = Color(0xFF140407)
 
     val SnowLight = Color(0xFFFFFFFF)
-    val SnowSoft = Color(0xFFFDF2F4)
+    val SnowSoft = Color(0xFFFFF8FA)
+    val SnowShadowLight = Color(0xFF9E2B3E)
     val FairyGold = Color(0xFFFFD966)
     val FairyRed = Color(0xFFFF4D5A)
     val FairyGreen = Color(0xFF38D47C)
     val WireColor = Color(0xFF1D4D32)
 }
 
-private data class SnowflakeSpec(
-    val xSeed: Float,
-    val ySeed: Float,
+/**
+ * Orologio condiviso per animazioni natalizie: cresce in modo continuo senza mai azzerarsi
+ * (nessuno scatto di fine ciclo) e sopravvive anche al cambio pagina (es. ghirlanda in Home).
+ */
+private object ChristmasClock {
+    val timeSeconds = mutableFloatStateOf(0f)
+}
+
+private enum class SnowflakeKind {
+    /** Cristallo dendritico a 6 rami con doppia ramificazione laterale. */
+    DENDRITIC,
+    /** Stella a 6 punte con punte secondarie e chevron esterni. */
+    STAR,
+    /** Fiocco piumato morbido con 6 petali spessi. */
+    FEATHER,
+    /** Granello morbido lontano per profondità atmosferica. */
+    DISTANT_SPECK
+}
+
+private class SnowflakeState(
+    var xNorm: Float,
+    var yNorm: Float,
     val radiusDp: Float,
-    val speedFactor: Float,
+    /** Velocità verticale in frazioni di schermo al secondo. */
+    val speedY: Float,
+    /** Deriva diagonale di base (vento costante da alto-sinistra verso basso-destra). */
+    val windFactor: Float,
     val swayAmp: Float,
     val swayFreq: Float,
+    val swayPhase: Float,
+    var rotationRad: Float,
+    val rotationSpeedRad: Float,
     val alpha: Float,
-    val isCrystal: Boolean
+    val kind: SnowflakeKind
 )
 
-/** Genera fiocchi di neve deterministici per una resa uniforme su tutte le piattaforme. */
-private fun buildSnowflakes(count: Int): List<SnowflakeSpec> = List(count) { i ->
-    val f = i.toFloat()
-    val x = ((f * 0.618034f) % 1f)
-    val y = ((f * 0.381966f + 0.13f) % 1f)
-    val size = 1.8f + ((i * 37) % 100) / 100f * 3.4f
-    val speed = 0.55f + ((i * 53) % 100) / 100f * 0.85f
-    val swayAmp = 0.012f + ((i * 29) % 100) / 100f * 0.025f
-    val swayFreq = 1f + (i % 3) * 0.5f
-    val alpha = 0.35f + ((i * 41) % 100) / 100f * 0.5f
-    SnowflakeSpec(
-        xSeed = x,
-        ySeed = y,
-        radiusDp = size,
-        speedFactor = speed,
-        swayAmp = swayAmp,
-        swayFreq = swayFreq,
+private fun hashFloat(seed: Int): Float {
+    var x = seed * 747796405 + 2891336453.toInt()
+    x = ((x ushr ((x ushr 28) + 4)) xor x) * 277803737
+    x = (x ushr 22) xor x
+    return ((x ushr 1) and 0x7FFFFFFF).toFloat() / 0x7FFFFFFF.toFloat()
+}
+
+/**
+ * Crea fiocchi di neve distribuiti su 3 livelli di profondità (sfondo, piano medio, primo piano)
+ * con velocità, rotazione e forma coerenti tra loro.
+ */
+private fun buildSnowflakes(count: Int): List<SnowflakeState> = List(count) { i ->
+    val r1 = hashFloat(i * 13 + 1)
+    val r2 = hashFloat(i * 17 + 7)
+    val r3 = hashFloat(i * 23 + 19)
+    val r4 = hashFloat(i * 29 + 31)
+    val r5 = hashFloat(i * 37 + 43)
+
+    // 0 = lontano (~20%), 1 = medio (~50%), 2 = primo piano (~30%)
+    val layer = when {
+        r3 < 0.20f -> 0
+        r3 < 0.70f -> 1
+        else -> 2
+    }
+
+    val kind = when (layer) {
+        0 -> if (r4 < 0.65f) SnowflakeKind.DISTANT_SPECK else SnowflakeKind.FEATHER
+        1 -> when {
+            r4 < 0.45f -> SnowflakeKind.DENDRITIC
+            r4 < 0.78f -> SnowflakeKind.STAR
+            else -> SnowflakeKind.FEATHER
+        }
+        else -> when {
+            r4 < 0.55f -> SnowflakeKind.DENDRITIC
+            r4 < 0.85f -> SnowflakeKind.STAR
+            else -> SnowflakeKind.FEATHER
+        }
+    }
+
+    val radiusDp = when (layer) {
+        0 -> 1.8f + r5 * 1.8f
+        1 -> 3.8f + r5 * 2.8f
+        else -> 6.0f + r5 * 3.4f
+    }
+
+    val speedY = when (layer) {
+        0 -> 0.032f + r5 * 0.018f
+        1 -> 0.055f + r5 * 0.028f
+        else -> 0.082f + r5 * 0.036f
+    }
+
+    // Vento naturale inclinato dall'alto-sinistra verso il basso-destra (circa 14°-19° reali su schermo).
+    val windFactor = when (layer) {
+        0 -> 0.22f + r4 * 0.06f
+        1 -> 0.26f + r4 * 0.07f
+        else -> 0.30f + r4 * 0.08f
+    }
+
+    val alpha = when (layer) {
+        0 -> 0.30f + r5 * 0.20f
+        1 -> 0.56f + r5 * 0.24f
+        else -> 0.74f + r5 * 0.22f
+    }
+
+    val rotDir = if (i % 2 == 0) 1f else -1f
+    val rotSpeed = rotDir * (0.28f + r4 * 0.52f)
+
+    SnowflakeState(
+        xNorm = r1,
+        yNorm = r2,
+        radiusDp = radiusDp,
+        speedY = speedY,
+        windFactor = windFactor,
+        swayAmp = 0.008f + r4 * 0.014f,
+        swayFreq = 0.55f + r5 * 0.65f,
+        swayPhase = r2 * 2f * PI.toFloat(),
+        rotationRad = r1 * 2f * PI.toFloat(),
+        rotationSpeedRad = rotSpeed,
         alpha = alpha,
-        isCrystal = i % 5 == 0 && size >= 3.4f
+        kind = kind
     )
 }
 
 /**
- * Pioggia leggera di fiocchi di neve decorativi sopra l'intera app.
- * Non intercetta i tocchi e rispetta [AppTheme.reduceMotion] e [AppTheme.liteEffects].
+ * Nevicata continua e realistica sopra l'intera app.
+ *
+ * - Usa integrazione continua del tempo reale (`dt` limitato a 50ms) dentro un singolo ciclo
+ *   `withFrameNanos`: **nessuno scatto** di reset e **nessun salto** durante i cambi pagina.
+ * - Legge il frame **solo nella fase di disegno** (`Canvas`): **zero ricomposizioni** per fotogramma.
+ * - Montata su un `graphicsLayer` dedicato, non intercetta i tocchi e rispetta
+ *   [AppTheme.reduceMotion] e [AppTheme.liteEffects].
  */
 @Composable
 fun ChristmasSnowfallOverlay(modifier: Modifier = Modifier) {
     val staticMode = AppTheme.reduceMotion || AppTheme.liteEffects
-    val count = if (staticMode) 22 else 36
+    val count = if (staticMode) 30 else 62
     val flakes = remember(count) { buildSnowflakes(count) }
     val dark = AppTheme.isDarkMode
 
-    val progress: Float = if (staticMode) {
-        0.18f
-    } else {
-        val transition = rememberInfiniteTransition(label = "christmasSnowfall")
-        val value by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 16_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "snowfallProgress"
-        )
-        value
+    // Stato mutabile letto solo nella draw phase del Canvas per evitare ricomposizioni.
+    val frameTick = remember { mutableFloatStateOf(0f) }
+    val aspectRef = remember { floatArrayOf(1.8f) }
+
+    if (!staticMode) {
+        LaunchedEffect(flakes) {
+            var lastNanos = 0L
+            while (true) {
+                withFrameNanos { frameNanos ->
+                    val dt = if (lastNanos == 0L) {
+                        0f
+                    } else {
+                        ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    }
+                    lastNanos = frameNanos
+                    if (dt > 0f) {
+                        val t = ChristmasClock.timeSeconds.floatValue + dt
+                        ChristmasClock.timeSeconds.floatValue = t
+                        val aspect = aspectRef[0]
+                        // Leggera raffica lenta per rendere la direzione naturale e viva.
+                        val gust = 1f + 0.22f * sin(t * 0.28f)
+                        for (i in flakes.indices) {
+                            val f = flakes[i]
+                            f.yNorm += f.speedY * dt
+                            f.xNorm += (f.speedY * f.windFactor * aspect * gust) * dt
+                            f.rotationRad += f.rotationSpeedRad * dt
+
+                            // Rientro continuo e individuale oltre il bordo inferiore o laterale.
+                            if (f.yNorm > 1.08f) {
+                                f.yNorm -= 1.16f
+                                f.xNorm = hashFloat((t * 1000f).toInt() + i * 31)
+                            }
+                            if (f.xNorm > 1.08f) {
+                                f.xNorm -= 1.16f
+                            } else if (f.xNorm < -0.08f) {
+                                f.xNorm += 1.16f
+                            }
+                        }
+                        frameTick.floatValue = t
+                    }
+                }
+            }
+        }
     }
 
-    Canvas(modifier = modifier.fillMaxSize()) {
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer()
+    ) {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
-        val snowBase = if (dark) ChristmasPalette.SnowLight else ChristmasPalette.SnowSoft
-        flakes.forEachIndexed { idx, flake ->
-            val rawY = (flake.ySeed + progress * flake.speedFactor) % 1f
-            val y = rawY * (h + 40f) - 20f
-            val angle = (progress * 2f * PI.toFloat() * flake.swayFreq) + idx * 0.7f
-            val x = (flake.xSeed + sin(angle) * flake.swayAmp) * w
-            val radius = flake.radiusDp.dp.toPx()
-            val alpha = if (dark) flake.alpha * 0.78f else flake.alpha * 0.92f
-            val color = snowBase.copy(alpha = alpha)
 
-            if (flake.isCrystal) {
-                drawSnowCrystal(center = Offset(x, y), radius = radius * 1.35f, color = color)
+        // Aggiorna l'aspect ratio reale per mantenere invariato l'angolo della nevicata.
+        val aspectAdjust = (h / w).coerceIn(0.45f, 2.5f)
+        aspectRef[0] = aspectAdjust
+
+        // Lettura nello snapshot della fase di disegno: ridisegna il solo Canvas senza ricomporre l'albero UI.
+        val t = frameTick.floatValue
+        val snowBase = if (dark) ChristmasPalette.SnowLight else ChristmasPalette.SnowSoft
+
+        for (i in flakes.indices) {
+            val f = flakes[i]
+            val sway = if (staticMode) 0f else sin(t * f.swayFreq + f.swayPhase) * f.swayAmp
+            val x = (f.xNorm + sway) * w
+            val y = f.yNorm * h
+            if (x < -40f || x > w + 40f || y < -40f || y > h + 40f) continue
+
+            val radius = f.radiusDp.dp.toPx() * (if (f.kind == SnowflakeKind.DISTANT_SPECK) 1f else 0.95f + 0.05f * aspectAdjust)
+            val alpha = if (dark) f.alpha * 0.85f else f.alpha * 0.95f
+            val color = snowBase.copy(alpha = alpha)
+            val shadowColor = if (!dark && f.kind != SnowflakeKind.DISTANT_SPECK) {
+                ChristmasPalette.SnowShadowLight.copy(alpha = alpha * 0.20f)
             } else {
-                // Leggero alone per far risaltare i fiocchi anche su card chiare.
-                if (!dark) {
-                    drawCircle(
-                        color = ChristmasPalette.RedLight.copy(alpha = alpha * 0.10f),
-                        radius = radius * 1.45f,
-                        center = Offset(x, y)
-                    )
+                null
+            }
+            val center = Offset(x, y)
+
+            when (f.kind) {
+                SnowflakeKind.DENDRITIC -> {
+                    if (shadowColor != null) {
+                        drawDendriticSnowflake(Offset(x + 0.7f, y + 0.9f), radius, f.rotationRad, shadowColor)
+                    }
+                    drawDendriticSnowflake(center, radius, f.rotationRad, color)
                 }
-                drawCircle(color = color, radius = radius, center = Offset(x, y))
+                SnowflakeKind.STAR -> {
+                    if (shadowColor != null) {
+                        drawStarSnowflake(Offset(x + 0.6f, y + 0.8f), radius, f.rotationRad, shadowColor)
+                    }
+                    drawStarSnowflake(center, radius, f.rotationRad, color)
+                }
+                SnowflakeKind.FEATHER -> {
+                    if (shadowColor != null) {
+                        drawFeatherSnowflake(Offset(x + 0.5f, y + 0.7f), radius, f.rotationRad, shadowColor)
+                    }
+                    drawFeatherSnowflake(center, radius, f.rotationRad, color)
+                }
+                SnowflakeKind.DISTANT_SPECK -> {
+                    drawCircle(color = color, radius = radius, center = center)
+                }
             }
         }
     }
 }
 
-private fun DrawScope.drawSnowCrystal(center: Offset, radius: Float, color: Color) {
-    val stroke = (radius * 0.24f).coerceAtLeast(1f)
+/** Fiocco di neve dendritico classico a 6 rami con doppia coppia di ramificazioni a V e cuore centrale. */
+private fun DrawScope.drawDendriticSnowflake(
+    center: Offset,
+    radius: Float,
+    rotationRad: Float,
+    color: Color
+) {
+    val mainStroke = (radius * 0.16f).coerceAtLeast(1.2.dp.toPx())
+    val branchStroke = (radius * 0.12f).coerceAtLeast(1.0.dp.toPx())
+    val armStep = (PI / 3.0).toFloat()
+    val branchAngle = (PI / 3.6).toFloat() // ~50°
+
     for (i in 0 until 6) {
-        val angle = (i * 60.0) * (PI / 180.0)
-        val dx = cos(angle).toFloat() * radius
-        val dy = sin(angle).toFloat() * radius
-        drawLine(
-            color = color,
-            start = Offset(center.x - dx, center.y - dy),
-            end = Offset(center.x + dx, center.y + dy),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round
-        )
+        val a = rotationRad + i * armStep
+        val ca = cos(a)
+        val sa = sin(a)
+
+        // Ramo principale
+        val tip = Offset(center.x + ca * radius, center.y + sa * radius)
+        drawLine(color = color, start = center, end = tip, strokeWidth = mainStroke, cap = StrokeCap.Round)
+
+        // Ramificazione interna (~46% del raggio)
+        val innerOrigin = Offset(center.x + ca * radius * 0.46f, center.y + sa * radius * 0.46f)
+        val innerLen = radius * 0.34f
+        drawBranchPair(innerOrigin, a, branchAngle, innerLen, branchStroke, color)
+
+        // Ramificazione esterna (~74% del raggio)
+        val outerOrigin = Offset(center.x + ca * radius * 0.74f, center.y + sa * radius * 0.74f)
+        val outerLen = radius * 0.24f
+        drawBranchPair(outerOrigin, a, branchAngle, outerLen, branchStroke, color)
     }
+
+    // Piccolo nucleo centrale compatto per dare spessore al fiocco
+    drawCircle(color = color, radius = (radius * 0.16f).coerceAtLeast(1.2.dp.toPx()), center = center)
+}
+
+/** Cristallo stellare a 6 punte principali con 6 punte secondarie corte e chevron verso l'esterno. */
+private fun DrawScope.drawStarSnowflake(
+    center: Offset,
+    radius: Float,
+    rotationRad: Float,
+    color: Color
+) {
+    val mainStroke = (radius * 0.17f).coerceAtLeast(1.2.dp.toPx())
+    val branchStroke = (radius * 0.13f).coerceAtLeast(1.0.dp.toPx())
+    val armStep = (PI / 3.0).toFloat()
+    val halfStep = armStep * 0.5f
+    val branchAngle = (PI / 3.4).toFloat()
+
+    for (i in 0 until 6) {
+        val a = rotationRad + i * armStep
+        val ca = cos(a)
+        val sa = sin(a)
+
+        val tip = Offset(center.x + ca * radius, center.y + sa * radius)
+        drawLine(color = color, start = center, end = tip, strokeWidth = mainStroke, cap = StrokeCap.Round)
+
+        val chevOrigin = Offset(center.x + ca * radius * 0.58f, center.y + sa * radius * 0.58f)
+        drawBranchPair(chevOrigin, a, branchAngle, radius * 0.28f, branchStroke, color)
+
+        // Punta secondaria sfalsata
+        val sa2 = a + halfStep
+        val secTip = Offset(center.x + cos(sa2) * radius * 0.42f, center.y + sin(sa2) * radius * 0.42f)
+        drawLine(color = color, start = center, end = secTip, strokeWidth = branchStroke, cap = StrokeCap.Round)
+    }
+    drawCircle(color = color, radius = (radius * 0.14f).coerceAtLeast(1.0.dp.toPx()), center = center)
+}
+
+/** Fiocco morbido piumato a 6 braccia spesse, molto leggibile anche a piccole dimensioni. */
+private fun DrawScope.drawFeatherSnowflake(
+    center: Offset,
+    radius: Float,
+    rotationRad: Float,
+    color: Color
+) {
+    val stroke = (radius * 0.28f).coerceAtLeast(1.4.dp.toPx())
+    val armStep = (PI / 3.0).toFloat()
+    for (i in 0 until 6) {
+        val a = rotationRad + i * armStep
+        val end = Offset(center.x + cos(a) * radius * 0.88f, center.y + sin(a) * radius * 0.88f)
+        drawLine(color = color, start = center, end = end, strokeWidth = stroke, cap = StrokeCap.Round)
+    }
+    drawCircle(color = color, radius = radius * 0.28f, center = center)
+}
+
+private fun DrawScope.drawBranchPair(
+    origin: Offset,
+    armAngle: Float,
+    branchAngle: Float,
+    length: Float,
+    strokeWidth: Float,
+    color: Color
+) {
+    val leftAngle = armAngle - branchAngle
+    val rightAngle = armAngle + branchAngle
+    drawLine(
+        color = color,
+        start = origin,
+        end = Offset(origin.x + cos(leftAngle) * length, origin.y + sin(leftAngle) * length),
+        strokeWidth = strokeWidth,
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = color,
+        start = origin,
+        end = Offset(origin.x + cos(rightAngle) * length, origin.y + sin(rightAngle) * length),
+        strokeWidth = strokeWidth,
+        cap = StrokeCap.Round
+    )
 }
 
 /**
  * Ghirlanda luminosa di luci natalizie lungo il bordo superiore del pannello Home.
+ * Sincronizzata con [ChristmasClock] così non riparte da zero tornando nella Home.
  */
 @Composable
 fun ChristmasGarlandDecoration(modifier: Modifier = Modifier) {
     val staticMode = AppTheme.reduceMotion || AppTheme.liteEffects
-    val twinkle: Float = if (staticMode) {
-        0.5f
-    } else {
-        val transition = rememberInfiniteTransition(label = "christmasLights")
-        val value by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2_800, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "lightsTwinkle"
-        )
-        value
-    }
 
     Canvas(modifier = modifier.fillMaxWidth().height(26.dp)) {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
+
+        val t = if (staticMode) 0f else ChristmasClock.timeSeconds.floatValue
 
         // Filo verde pino ondulato a festone.
         val wirePath = Path()
@@ -234,16 +465,16 @@ fun ChristmasGarlandDecoration(modifier: Modifier = Modifier) {
             style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
         )
 
-        // Lampadine colorate (oro, rosso, verde) con alone morbido.
+        // Lampadine colorate (oro, rosso, verde) con scintillio sinusoidale continuo.
         val bulbs = 12
         val colors = listOf(ChristmasPalette.FairyGold, ChristmasPalette.FairyRed, ChristmasPalette.FairyGreen)
         for (i in 1 until bulbs) {
-            val t = i.toFloat() / bulbs.toFloat()
-            val x = w * t
-            val localT = (t * segments) % 1f
+            val frac = i.toFloat() / bulbs.toFloat()
+            val x = w * frac
+            val localT = (frac * segments) % 1f
             val y = h * 0.16f + (sag - h * 0.16f) * (2f * localT * (1f - localT)) * 1.15f
             val bulbColor = colors[i % colors.size]
-            val pulse = if (i % 2 == 0) 0.65f + 0.35f * twinkle else 0.65f + 0.35f * (1f - twinkle)
+            val pulse = if (staticMode) 0.85f else 0.62f + 0.38f * (0.5f + 0.5f * sin(t * 2.1f + i * 1.3f))
 
             // Alone luminoso
             drawCircle(
