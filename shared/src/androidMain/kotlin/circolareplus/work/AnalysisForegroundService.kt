@@ -9,10 +9,13 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import circolareplus.ai.AnalysisActivity
+import circolareplus.data.AppContainer
+import circolareplus.platform.AppForeground
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,29 +25,26 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
- * Servizio in primo piano che tiene vivo il processo mentre il modello sul telefono analizza una
- * circolare, con la notifica "Analisi della circolare n. X" e il tasto Stop.
- *
- * Il lavoro vero non gira qui: gira in [AnalysisActivity.scope], nel codice condiviso. Senza
- * questo servizio pero' Android puo' chiudere il processo pochi secondi dopo che l'app va in
- * background, e un'analisi da un minuto andrebbe persa. Parte da solo quando comincia
- * un'analisi sul telefono e si ferma da solo quando la coda e' vuota (vedi [observe]).
- * Le analisi con Gemini durano pochi secondi e non lo avviano.
+ * Servizio in primo piano che tiene vivo il processo mentre l'app analizza circolari (cloud o
+ * locali), elabora risposte dell'assistente/ACA o prepara allegati, con notifica di stato e tasto Stop.
  */
 class AnalysisForegroundService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        acquireWakeLock()
         // Va chiamato subito: Android concede pochi secondi fra startForegroundService e
         // startForeground prima di chiudere l'app.
         startInForeground(AnalysisActivity.state.value)
         scope.launch {
             AnalysisActivity.state.collect { state ->
                 if (!state.needsKeepAlive) {
+                    releaseWakeLock()
                     ServiceCompat.stopForeground(this@AnalysisForegroundService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 } else {
@@ -61,20 +61,40 @@ class AnalysisForegroundService : Service() {
         return START_NOT_STICKY
     }
 
-    /**
-     * Da Android 15 i servizi "dataSync" hanno un tetto di 6 ore al giorno: allo scadere il sistema
-     * chiama questo metodo e, se il servizio non si ferma entro pochi secondi, chiude l'app con un
-     * errore. Un'analisi che dura ore e' comunque bloccata: la si ferma con la coda.
-     */
     override fun onTimeout(startId: Int, fgsType: Int) {
         AnalysisActivity.requestStopAll()
+        releaseWakeLock()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
+        releaseWakeLock()
         scope.cancel()
         super.onDestroy()
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aila:background_work").apply {
+                setReferenceCounted(false)
+                // Tetto di sicurezza: 2 ore max se un servizio rimanesse bloccato.
+                acquire(2 * 60 * 60 * 1000L)
+            }
+        } catch (_: Exception) {
+            // Il servizio in primo piano resta comunque attivo.
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {
+        } finally {
+            wakeLock = null
+        }
     }
 
     private fun startInForeground(state: AnalysisActivity.State) {
@@ -90,9 +110,9 @@ class AnalysisForegroundService : Service() {
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     private fun buildNotification(state: AnalysisActivity.State): android.app.Notification {
-        ensureChannel()
+        ensureChannel(this)
         val title = state.displayTitle
-        val text = state.displayDetail
+        val text = state.displayDetail.ifBlank { "Elaborazione in background…" }
         val stopIntent = PendingIntent.getService(
             this,
             0,
@@ -118,27 +138,70 @@ class AnalysisForegroundService : Service() {
             .build()
     }
 
-    private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        if (notificationManager().getNotificationChannel(CHANNEL_ID) != null) return
-        notificationManager().createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Analisi circolari", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Mostrata mentre l'AI sul telefono riassume una circolare."
-            }
-        )
-    }
-
     companion object {
         private const val CHANNEL_ID = "aila_analysis"
+        private const val REPLY_CHANNEL_ID = "aila_notifications"
         private const val NOTIFICATION_ID = 7_301
+        private const val REPLY_NOTIFICATION_BASE_ID = 7_400
         private const val ACTION_STOP = "circolareplus.analysis.STOP"
 
         private val observerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         private var observing = false
 
+        private fun ensureChannel(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(CHANNEL_ID) != null) return
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Attività in corso", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Mostrata mentre AILA analizza circolari o prepara risposte in background."
+                }
+            )
+        }
+
+        private fun notifyAssistantCompletion(context: Context, event: AnalysisActivity.AssistantCompletion) {
+            if (AppForeground.isForeground) return
+            if (!AppContainer.settings.isSystemNotificationsEnabled) return
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val channelId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                nm.getNotificationChannel(REPLY_CHANNEL_ID) != null
+            ) {
+                REPLY_CHANNEL_ID
+            } else {
+                ensureChannel(context)
+                CHANNEL_ID
+            }
+            val openApp = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
+                launch.putExtra("notification_category", "assistant")
+                PendingIntent.getActivity(
+                    context,
+                    event.conversationId.hashCode(),
+                    launch,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            }
+            val smallIcon = context.resources.getIdentifier("ic_stat_aila", "drawable", context.packageName)
+                .takeIf { it != 0 } ?: android.R.drawable.stat_notify_chat
+            val notification = NotificationCompat.Builder(context, channelId)
+                .setContentTitle(event.title)
+                .setContentText(event.preview)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(event.preview))
+                .setSmallIcon(smallIcon)
+                .setAutoCancel(true)
+                .setContentIntent(openApp)
+                .build()
+            val id = REPLY_NOTIFICATION_BASE_ID + (event.conversationId.hashCode() and 0x0FFF)
+            try {
+                nm.notify(id, notification)
+            } catch (_: SecurityException) {
+                // Permesso POST_NOTIFICATIONS negato.
+            }
+        }
+
         /**
-         * Avvia il servizio quando parte un'analisi sul telefono. Da chiamare una volta, in
-         * `Application.onCreate`: il servizio poi si ferma da solo a coda vuota.
+         * Avvia il servizio quando parte un'attività che deve proseguire in background. Da chiamare
+         * una volta in `Application.onCreate`: il servizio si ferma da solo quando tutte le attività
+         * terminano.
          */
         fun observe(context: Context) {
             if (observing) return
@@ -155,12 +218,16 @@ class AnalysisForegroundService : Service() {
                                 appContext,
                                 Intent(appContext, AnalysisForegroundService::class.java)
                             )
-                        } catch (e: Exception) {
-                            // Da Android 12 un servizio in primo piano non si avvia con l'app in
-                            // background (ForegroundServiceStartNotAllowedException): l'analisi
-                            // prosegue lo stesso, solo senza notifica finche' l'app e' viva.
+                        } catch (_: Exception) {
+                            // Da Android 12 un servizio in primo piano non si avvia se l'app è già
+                            // in background: il lavoro prosegue nello scope di processo finché vivo.
                         }
                     }
+            }
+            observerScope.launch {
+                AnalysisActivity.assistantCompletions.collect { event ->
+                    notifyAssistantCompletion(appContext, event)
+                }
             }
         }
     }

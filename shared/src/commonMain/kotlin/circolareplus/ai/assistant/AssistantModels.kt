@@ -59,7 +59,9 @@ data class AssistantMessage(
     val awaitingActionInput: Boolean = false,
     val attachedFiles: List<AssistantAttachedFile> = emptyList(),
     /** Structured read observations, persisted with this turn for contextual follow-ups. */
-    val readContext: String = ""
+    val readContext: String = "",
+    /** Sintesi breve del ragionamento / passaggi eseguiti, richiamabile cliccando sulla riga stato. */
+    val reasoningSummary: String = ""
 )
 
 /** Confirmation belongs to an assistant preview and to the account that requested it. */
@@ -79,5 +81,6 @@ data class AssistantReply(
     val awaitingActionInput: Boolean = false,
     val createdCalendarEvents: List<circolareplus.domain.model.CalendarEvent> = emptyList(),
     val calendarChanged: Boolean = false,
-    val readContext: String = ""
+    val readContext: String = "",
+    val reasoningSummary: String = ""
 )

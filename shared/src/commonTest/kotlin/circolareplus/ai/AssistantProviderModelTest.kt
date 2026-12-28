@@ -28,12 +28,14 @@ class AssistantProviderModelTest {
     fun selectedGeminiUsesTheNativeLevelAndReportsItsResolvedVersion() = runTest {
         val modelId = "gemini-4-hydrogen"
         val http = client(MockEngine { request ->
-            assertEquals("/v1beta/models/$modelId:generateContent", request.url.encodedPath)
+            assertEquals("/v1beta/models/$modelId:streamGenerateContent", request.url.encodedPath)
+            assertEquals("sse", request.url.parameters["alt"])
             val body = Json.parseToJsonElement(
                 assertIs<TextContent>(request.body).text
             ).jsonObject
             val thinking = body.getValue("generationConfig").jsonObject.getValue("thinkingConfig").jsonObject
             assertEquals("XHIGH", thinking.getValue("thinkingLevel").jsonPrimitive.content)
+            assertEquals("true", thinking.getValue("includeThoughts").jsonPrimitive.content)
             assertNull(thinking["thinkingBudget"])
             respond(
                 """{"modelVersion":"gemini-4-hydrogen-001","candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"OK"}]}}]}""",
@@ -46,6 +48,38 @@ class AssistantProviderModelTest {
             )
             val result = assertIs<AiTextResult.Success>(classifier.generateAnswer { AiPrompt("Rispondi.", "Ciao") })
             assertEquals("Google Gemini (gemini-4-hydrogen-001)", result.modelLabel)
+        } finally {
+            http.close()
+        }
+    }
+
+    @Test
+    fun geminiSseStreamsBriefThoughtsBeforeFinalAnswer() = runTest {
+        val sse = """
+            data: {"modelVersion":"gemini-4-hydrogen-001","candidates":[{"content":{"parts":[{"thought":true,"text":"Controllo le date "}]}}]}
+
+            data: {"modelVersion":"gemini-4-hydrogen-001","candidates":[{"content":{"parts":[{"thought":true,"text":"e preparo il piano."}]}}]}
+
+            data: {"modelVersion":"gemini-4-hydrogen-001","candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Risposta finale"}]}}]}
+
+        """.trimIndent()
+        val http = client(MockEngine {
+            respond(sse, headers = headersOf(HttpHeaders.ContentType, "text/event-stream"))
+        })
+        val collectedThoughts = StringBuilder()
+        val sink = circolareplus.ai.assistant.AssistantTraceSink(
+            onThoughtDelta = { collectedThoughts.append(it) },
+            onThoughtReset = { collectedThoughts.clear() }
+        )
+        try {
+            val classifier = ClientSideAiClassifier(
+                "test-only", httpClient = http, assistantModel = "gemini-4-hydrogen", assistantReasoning = "high"
+            )
+            val result = kotlinx.coroutines.withContext(sink) {
+                assertIs<AiTextResult.Success>(classifier.generateAnswer { AiPrompt("Rispondi.", "Ciao") })
+            }
+            assertEquals("Risposta finale", result.text)
+            assertEquals("Controllo le date e preparo il piano.", collectedThoughts.toString())
         } finally {
             http.close()
         }

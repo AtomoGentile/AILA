@@ -24,7 +24,10 @@ data class AssistantProviderModel(
 )
 
 @Serializable
-internal data class GeminiThinkingConfig(val thinkingLevel: String)
+internal data class GeminiThinkingConfig(
+    val thinkingLevel: String,
+    val includeThoughts: Boolean? = null
+)
 
 internal fun isAssistantEffort(value: String): Boolean =
     value.isNotBlank() && value !in setOf("default", "none", "off", "disabled")

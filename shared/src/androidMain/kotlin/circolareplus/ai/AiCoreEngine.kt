@@ -334,7 +334,7 @@ internal object AiCoreEngine {
             candidateCount = 1
             this.maxOutputTokens = maxOutputTokens
         }
-        val response = withTimeoutOrNull(timeoutMillis) {
+        val runDirect: suspend () -> GenerateContentResponse = {
             try {
                 activeModel.generateContent(request)
             } catch (e: CancellationException) {
@@ -342,14 +342,16 @@ internal object AiCoreEngine {
             } catch (e: Exception) {
                 throw AiCoreServiceException(failureOf(e), e)
             }
-        } ?: throw IllegalStateException("AICore non ha risposto entro ${timeoutMillis / 1000} secondi.")
+        }
+        val response = (if (timeoutMillis <= 0L) runDirect() else withTimeoutOrNull(timeoutMillis) { runDirect() })
+            ?: throw IllegalStateException("AICore non ha risposto entro ${timeoutMillis / 1000} secondi.")
 
         val direct = textOf(response)
         if (direct.isNotBlank()) return direct
 
         // Ultimo tentativo: la stessa richiesta in streaming, che passa da un altro percorso del
         // servizio di sistema. Costa una seconda generazione solo quando la prima e' vuota.
-        val streamed = withTimeoutOrNull(timeoutMillis) {
+        val runStream: suspend () -> String = {
             try {
                 activeModel.generateContentStream(request).toList().joinToString("") { textOf(it) }
             } catch (e: CancellationException) {
@@ -357,7 +359,8 @@ internal object AiCoreEngine {
             } catch (e: Exception) {
                 ""
             }
-        }.orEmpty()
+        }
+        val streamed = (if (timeoutMillis <= 0L) runStream() else withTimeoutOrNull(timeoutMillis) { runStream() }).orEmpty()
         if (streamed.isNotBlank()) return streamed
 
         val reason = response.candidates.firstOrNull()?.finishReason

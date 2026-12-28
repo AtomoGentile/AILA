@@ -1,5 +1,8 @@
 package circolareplus.ai
 
+import circolareplus.ai.assistant.emitAssistantStatus
+import circolareplus.ai.assistant.emitAssistantThoughtDelta
+import circolareplus.ai.assistant.emitAssistantThoughtReset
 import circolareplus.domain.model.CircularAiClassification
 import circolareplus.domain.model.CircularRelevanceBadge
 import circolareplus.domain.model.ExtractedDeadline
@@ -8,21 +11,26 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpRequestRetry
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.retry
 import io.ktor.client.plugins.timeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.readUTF8Line
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -152,22 +160,6 @@ class ClientSideAiClassifier(
          */
         private val busyUntil = mutableMapOf<String, Long>()
         private const val BUSY_COOLDOWN_MS = 3 * 60_000L
-
-        /**
-         * Tempo totale per una risposta in chat, scaletta compresa. Con 15 s flash-latest che
-         * rispondeva 503 dopo qualche secondo lasciava a flash-lite troppo poco, e finiva in
-         * "non ha risposto in tempo" (visto in campo).
-         */
-        private const val CHAT_BUDGET_MS = 30_000L
-
-        /**
-         * Tetto per un singolo modello quando ce ne sono altri dopo: flash-latest lento non deve
-         * mangiarsi tutto il tempo, a flash-lite ne restano almeno 18 s.
-         */
-        private const val CHAT_ATTEMPT_MS = 12_000L
-
-        /** Sotto questo tempo residuo un altro tentativo non farebbe in tempo a rispondere. */
-        private const val CHAT_MIN_ATTEMPT_MS = 2_500L
     }
 
     /** I candidati in ordine, con quelli sovraccarichi da poco spostati in fondo. */
@@ -371,10 +363,6 @@ class ClientSideAiClassifier(
         val built = prompt.build(MAX_PROMPT_CHARS)
         val text = built.systemPrompt + "\n\n" + built.userPrompt
         val candidates = if (assistantModel.isBlank()) orderedCandidates() else listOf(assistantModel)
-        val longerReasoning = assistantReasoning in listOf("high", "xhigh")
-        val chatBudgetMs = if (longerReasoning) 45_000L else CHAT_BUDGET_MS
-        val chatAttemptMs = if (assistantModel.isNotBlank()) chatBudgetMs else CHAT_ATTEMPT_MS
-        val deadline = currentTimeMillis() + chatBudgetMs
 
         // Tutti i fallimenti in ordine: mostrare solo l'ultimo (es. il 404 di un modello di
         // ripiego) nascondeva perche' i primi modelli non avevano risposto.
@@ -383,23 +371,13 @@ class ClientSideAiClassifier(
             AiTextResult.Failure(failures.joinToString("\n").ifEmpty { "nessun modello disponibile" })
 
         for (candidate in candidates) {
-            val remaining = deadline - currentTimeMillis()
-            if (remaining < CHAT_MIN_ATTEMPT_MS) {
-                failures += "Google non ha risposto in tempo."
-                break
-            }
-            // Mai tutto il tempo a un solo modello: flash-lite deve fare in tempo a rispondere
-            // anche quando flash-latest non risponde.
-            val attemptMs = minOf(remaining, chatAttemptMs)
-            val response = try {
-                postChat(candidate, text, attemptMs)
+            emitAssistantStatus("Chiedo a $candidate…")
+            val result = try {
+                executeChatRequest(candidate, text)
             } catch (e: kotlinx.coroutines.CancellationException) {
-                // Chat chiusa o tempo dell'assistente scaduto: non e' un fallimento di Google.
+                // Chat chiusa o stop dell'utente: non e' un fallimento di Google.
                 throw e
             } catch (e: Exception) {
-                // Un modello che non risponde entro il tempo e' sovraccarico quanto uno che
-                // risponde 503: si passa al successivo invece di arrendersi. (Il timeout del
-                // socket ha una classe diversa per piattaforma, da cui il controllo sul nome.)
                 if (e is HttpRequestTimeoutException || e::class.simpleName.orEmpty().contains("Timeout")) {
                     markBusy(candidate)
                     failures += "$candidate non ha risposto in tempo"
@@ -410,42 +388,154 @@ class ClientSideAiClassifier(
                         "${e.message ?: "nessun dettaglio"}"
                 )
             }
-            if (response.status.isSuccess()) {
-                if (assistantModel.isBlank()) resolvedModel = candidate
-                busyUntil.remove(candidate)
-                val raw = response.bodyAsText()
-                val root = try {
-                    json.parseToJsonElement(raw).jsonObject.also { requireCompletedGeneration(it, CompatibleAiFormat.GOOGLE) }
+            when (result) {
+                is ChatAttemptOutcome.Success -> {
+                    if (assistantModel.isBlank()) resolvedModel = candidate
+                    busyUntil.remove(candidate)
+                    return AiTextResult.Success(result.answer, "Google Gemini (${result.model})")
                 }
-                catch (e: Exception) { return AiTextResult.Failure(e.message ?: "Google ha interrotto la risposta.") }
-                val answer = extractGeneratedText(raw)
-                    ?: return AiTextResult.Failure("Google ha risposto senza contenuto utilizzabile.")
-                val actualModel = root["modelVersion"]?.jsonPrimitive?.contentOrNull ?: candidate
-                return AiTextResult.Success(answer, "Google Gemini ($actualModel)")
+                is ChatAttemptOutcome.FatalFailure -> return AiTextResult.Failure(result.message)
+                is ChatAttemptOutcome.HttpFailure -> {
+                    failures += describeFailure(candidate, result.code, result.body)
+                    // In chat anche il 429 fa passare al modello dopo: nel piano gratuito la quota e' per
+                    // modello, e flash-lite ha la sua anche quando quella di flash e' finita.
+                    if (result.code != 429 && !isModelUnavailable(result.code, result.body)) return failure()
+                    markBusy(candidate)
+                    if (candidates.size > 1) emitAssistantStatus("$candidate non disponibile, provo il successivo…")
+                }
             }
-            val body = try { response.bodyAsText() } catch (e: Exception) { "" }
-            val code = response.status.value
-            failures += describeFailure(candidate, code, body)
-            // In chat anche il 429 fa passare al modello dopo: nel piano gratuito la quota e' per
-            // modello, e flash-lite ha la sua anche quando quella di flash e' finita.
-            if (code != 429 && !isModelUnavailable(code, body)) return failure()
-            // Un modello che ha appena risposto 503 non va piu' tenuto come "risolto" e per
-            // qualche minuto passa in fondo alla fila: la prossima domanda parte da uno che va.
-            markBusy(candidate)
         }
         return failure()
     }
 
-    /** Il testo del primo candidato di una risposta generateContent, o `null` se non c'e'. */
-    private fun extractGeneratedText(raw: String): String? = try {
-        json.parseToJsonElement(raw).jsonObject["candidates"]?.jsonArray?.firstOrNull()
+    private sealed class ChatAttemptOutcome {
+        data class Success(val answer: String, val model: String) : ChatAttemptOutcome()
+        data class HttpFailure(val code: Int, val body: String) : ChatAttemptOutcome()
+        data class FatalFailure(val message: String) : ChatAttemptOutcome()
+    }
+
+    private suspend fun executeChatRequest(modelName: String, prompt: String): ChatAttemptOutcome {
+        val thinking = assistantReasoning?.takeIf { modelName == assistantModel }
+            ?.let { GeminiThinkingConfig(thinkingLevel = it.uppercase(), includeThoughts = true) }
+        val url = "$API_BASE/$modelName:streamGenerateContent?alt=sse"
+        val statement = httpClient.preparePost(url) {
+            timeout {
+                requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+            }
+            retry { noRetry() }
+            header("x-goog-api-key", userApiKey)
+            contentType(ContentType.Application.Json)
+            setBody(
+                GeminiRequest(
+                    contents = listOf(GeminiContent(parts = listOf(GeminiPart(prompt)))),
+                    generationConfig = if (thinking == null) {
+                        GeminiGenerationConfig()
+                    } else {
+                        GeminiGenerationConfig(thinkingConfig = thinking)
+                    }
+                )
+            )
+        }
+        return statement.execute { response ->
+            if (!response.status.isSuccess()) {
+                val body = try { response.bodyAsText() } catch (_: Exception) { "" }
+                return@execute ChatAttemptOutcome.HttpFailure(response.status.value, body)
+            }
+            val contentType = response.headers["Content-Type"].orEmpty().lowercase()
+            if (contentType.contains("text/event-stream")) {
+                parseGeminiSseStream(response, modelName)
+            } else {
+                parseGeminiJsonChat(response.bodyAsText(), modelName)
+            }
+        }
+    }
+
+    private suspend fun parseGeminiJsonChat(raw: String, fallbackModel: String): ChatAttemptOutcome {
+        val root = try {
+            json.parseToJsonElement(raw).jsonObject.also {
+                requireCompletedGeneration(it, CompatibleAiFormat.GOOGLE)
+            }
+        } catch (e: Exception) {
+            return ChatAttemptOutcome.FatalFailure(e.message ?: "Google ha interrotto la risposta.")
+        }
+        val parts = root["candidates"]?.jsonArray?.firstOrNull()
             ?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray
-            ?.mapNotNull { part ->
-                val obj = part.jsonObject
-                if (obj["thought"]?.jsonPrimitive?.contentOrNull == "true") null
-                else obj["text"]?.jsonPrimitive?.contentOrNull
-            }?.joinToString("")?.takeIf { it.isNotBlank() }
-    } catch (_: Exception) { null }
+        val thoughtText = StringBuilder()
+        val answerText = StringBuilder()
+        parts?.forEach { part ->
+            val obj = part as? JsonObject ?: return@forEach
+            val text = obj["text"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            val isThought = obj["thought"]?.jsonPrimitive?.let {
+                it.booleanOrNull == true || it.contentOrNull == "true"
+            } == true
+            if (isThought) thoughtText.append(text) else answerText.append(text)
+        }
+        if (thoughtText.isNotEmpty()) {
+            emitAssistantThoughtReset()
+            emitAssistantThoughtDelta(thoughtText.toString())
+        }
+        val answer = answerText.toString().takeIf { it.isNotBlank() }
+            ?: return ChatAttemptOutcome.FatalFailure("Google ha risposto senza contenuto utilizzabile.")
+        val actualModel = root["modelVersion"]?.jsonPrimitive?.contentOrNull ?: fallbackModel
+        return ChatAttemptOutcome.Success(answer, actualModel)
+    }
+
+    private suspend fun parseGeminiSseStream(response: HttpResponse, fallbackModel: String): ChatAttemptOutcome {
+        emitAssistantThoughtReset()
+        val channel = response.bodyAsChannel()
+        val answerText = StringBuilder()
+        var actualModel = fallbackModel
+        var lastRoot: JsonObject? = null
+        var sawThought = false
+        var announcedWriting = false
+        while (true) {
+            val line = channel.readUTF8Line() ?: break
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("data:")) continue
+            val payload = trimmed.removePrefix("data:").trim()
+            if (payload.isEmpty() || payload == "[DONE]") continue
+            val chunk = try {
+                json.parseToJsonElement(payload).jsonObject
+            } catch (_: Exception) {
+                continue
+            }
+            lastRoot = chunk
+            chunk["modelVersion"]?.jsonPrimitive?.contentOrNull?.let { actualModel = it }
+            val parts = chunk["candidates"]?.jsonArray?.firstOrNull()
+                ?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray
+            parts?.forEach { part ->
+                val obj = part as? JsonObject ?: return@forEach
+                val text = obj["text"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                val isThought = obj["thought"]?.jsonPrimitive?.let {
+                    it.booleanOrNull == true || it.contentOrNull == "true"
+                } == true
+                if (isThought) {
+                    if (!sawThought) {
+                        sawThought = true
+                        emitAssistantStatus("Sta ragionando ($actualModel)…")
+                    }
+                    emitAssistantThoughtDelta(text)
+                } else {
+                    if (!announcedWriting && text.isNotBlank()) {
+                        announcedWriting = true
+                        emitAssistantStatus("Scrivo la risposta…")
+                    }
+                    answerText.append(text)
+                }
+            }
+        }
+        val finalRoot = lastRoot
+            ?: return ChatAttemptOutcome.FatalFailure("Google ha risposto senza contenuto utilizzabile.")
+        try {
+            requireCompletedGeneration(finalRoot, CompatibleAiFormat.GOOGLE)
+        } catch (e: Exception) {
+            return ChatAttemptOutcome.FatalFailure(e.message ?: "Google ha interrotto la risposta.")
+        }
+        val answer = answerText.toString().takeIf { it.isNotBlank() }
+            ?: return ChatAttemptOutcome.FatalFailure("Google ha risposto senza contenuto utilizzabile.")
+        return ChatAttemptOutcome.Success(answer, actualModel)
+    }
 
     /**
      * Prova la chiave con una chiamata minima e racconta com'è andata, per esteso.
@@ -494,16 +584,6 @@ class ClientSideAiClassifier(
         return "Nessun modello utilizzabile con questa chiave. Ultimo errore: " +
             "${lastFailure ?: "sconosciuto"}"
     }
-
-    private suspend fun postChat(modelName: String, prompt: String, timeoutMs: Long): HttpResponse =
-        postGenerate(
-            modelName,
-            prompt,
-            thinking = assistantReasoning?.takeIf { modelName == assistantModel }
-                ?.let { GeminiThinkingConfig(thinkingLevel = it.uppercase()) },
-            timeoutMs = timeoutMs,
-            allowRetries = false
-        )
 
     internal suspend fun transcribeImage(mime: String, bytes: ByteArray, instruction: String): String {
         check(userApiKey.isNotBlank()) { "Configura la chiave Google AI Studio nelle impostazioni AI." }
@@ -697,8 +777,8 @@ internal object GeminiHttp {
             // quota: era l'app a riattaccare troppo presto. ApiClient un blocco simile ce l'aveva
             // gia', questo client era rimasto indietro.
             install(HttpTimeout) {
-                requestTimeoutMillis = 120_000
-                socketTimeoutMillis = 120_000
+                requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
                 connectTimeoutMillis = 20_000
             }
             // Un 429 (quota esaurita al minuto) su un PDF lungo era un fallimento immediato: nessun

@@ -265,6 +265,9 @@ class LocalAiClassifier(
         // dall'interruttore: acceso, gli si darebbe temperatura piu' alta e tetto ai token
         // triplicato per un ragionamento che non sa fare, ed e' il caso delle ripetizioni.
         val thinking = enableThinking && model.supportsThinking
+        circolareplus.ai.assistant.emitAssistantStatus(
+            if (thinking) "Ragiono in locale (${model.displayName})…" else "Elaboro in locale (${model.displayName})…"
+        )
         return try {
             val raw = llm.generate(
                 modelPath = modelPath,
@@ -274,7 +277,7 @@ class LocalAiClassifier(
                 } else {
                     model.maxOutputTokens
                 },
-                timeoutMillis = if (thinking) THINKING_TIMEOUT_MILLIS else GENERATION_TIMEOUT_MILLIS,
+                timeoutMillis = 0L,
                 enableThinking = thinking,
                 assistantAnswer = true,
                 // Appena la risposta JSON e' completa si smette: il resto sarebbe scartato.

@@ -213,7 +213,12 @@ class CompatibleApiAiClassifier(
         require(apiKey.isNotBlank()) { "Inserisci la chiave API." }
         require(effectiveModel.isNotBlank()) { "Seleziona un modello nel menu dell’Assistant." }
         val endpoint = endpointUrl(effectiveModel)
+        circolareplus.ai.assistant.emitAssistantStatus("Chiedo a ${format.providerName(baseUrl)} ($effectiveModel)…")
         val response = httpClient.post(endpoint) {
+            io.ktor.client.plugins.timeout {
+                requestTimeoutMillis = io.ktor.client.plugins.HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                socketTimeoutMillis = io.ktor.client.plugins.HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+            }
             contentType(ContentType.Application.Json)
             when (format) {
                 CompatibleAiFormat.OPENAI -> header("Authorization", "Bearer ${apiKey.trim()}")
@@ -250,7 +255,9 @@ class CompatibleApiAiClassifier(
                             temperature = 0.2,
                             maxOutputTokens = maxTokens,
                             responseMimeType = if (system.contains("JSON", ignoreCase = true)) "application/json" else null,
-                            thinkingConfig = reasoning?.let { GeminiThinkingConfig(it.uppercase()) }
+                            thinkingConfig = reasoning?.let {
+                                GeminiThinkingConfig(it.uppercase(), includeThoughts = true)
+                            }
                         )
                     )
                 )
@@ -260,6 +267,27 @@ class CompatibleApiAiClassifier(
         if (!response.status.isSuccess()) error("HTTP ${response.status.value}: ${body.take(240)}")
         val root = json.parseToJsonElement(body).jsonObject
         requireCompletedGeneration(root, format)
+        val thought = when (format) {
+            CompatibleAiFormat.OPENAI -> {
+                val msg = root["choices"]?.jsonArray?.getOrNull(0)?.jsonObject?.get("message")?.jsonObject
+                msg?.get("reasoning_content")?.jsonPrimitive?.contentOrNull
+                    ?: msg?.get("reasoning")?.jsonPrimitive?.contentOrNull
+            }
+            CompatibleAiFormat.ANTHROPIC -> root["content"]?.jsonArray?.mapNotNull {
+                val obj = it as? JsonObject ?: return@mapNotNull null
+                if (obj["type"]?.jsonPrimitive?.contentOrNull == "thinking") {
+                    obj["thinking"]?.jsonPrimitive?.contentOrNull
+                } else null
+            }?.joinToString("\n\n")?.takeIf { it.isNotBlank() }
+            CompatibleAiFormat.GOOGLE -> root["candidates"]?.jsonArray?.getOrNull(0)?.jsonObject
+                ?.get("content")?.jsonObject?.get("parts")?.jsonArray?.mapNotNull {
+                    val part = it as? JsonObject ?: return@mapNotNull null
+                    val isThought = part["thought"]?.jsonPrimitive?.let { p ->
+                        p.booleanOrNull == true || p.contentOrNull == "true"
+                    } == true
+                    if (isThought) part["text"]?.jsonPrimitive?.contentOrNull else null
+                }?.joinToString("")?.takeIf { it.isNotBlank() }
+        }
         val text = when (format) {
             CompatibleAiFormat.OPENAI -> {
                 val content = root["choices"]?.jsonArray?.getOrNull(0)?.jsonObject
@@ -269,7 +297,9 @@ class CompatibleApiAiClassifier(
                 }?.joinToString("")
             }
             CompatibleAiFormat.ANTHROPIC -> root["content"]?.jsonArray?.mapNotNull {
-                (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull
+                val obj = it as? JsonObject ?: return@mapNotNull null
+                if (obj["type"]?.jsonPrimitive?.contentOrNull == "thinking") null
+                else obj["text"]?.jsonPrimitive?.contentOrNull
             }?.joinToString("")
             CompatibleAiFormat.GOOGLE -> {
                 val parts = root["candidates"]?.jsonArray?.getOrNull(0)?.jsonObject
@@ -280,6 +310,12 @@ class CompatibleApiAiClassifier(
                     else part["text"]?.jsonPrimitive?.contentOrNull
                 }?.joinToString("")
             }
+        }
+        val extractedThought = thought?.takeIf { it.isNotBlank() }
+            ?: text?.let(circolareplus.ai.assistant::extractStreamingReasoning)?.takeIf { it.isNotBlank() }
+        if (!extractedThought.isNullOrBlank()) {
+            circolareplus.ai.assistant.emitAssistantThoughtReset()
+            circolareplus.ai.assistant.emitAssistantThoughtDelta(extractedThought)
         }
         val answer = text?.takeIf { it.isNotBlank() } ?: error("Il provider ha restituito una risposta vuota.")
         val responseModelField = if (format == CompatibleAiFormat.GOOGLE) "modelVersion" else "model"

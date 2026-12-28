@@ -25,6 +25,7 @@
          un servizio in primo piano deve dichiarare il proprio tipo. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- allowBackup false: nelle preferenze ci sono il token di accesso e la chiave Gemini
          personale, che non devono finire nei backup di Google Drive ne' essere estratti con adb.

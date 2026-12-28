@@ -120,6 +120,8 @@ import circolareplus.ai.assistant.AssistantKnowledge
 import circolareplus.ai.assistant.AssistantMessage
 import circolareplus.ai.assistant.AssistantMode
 import circolareplus.ai.assistant.AssistantSourceKind
+import circolareplus.ai.assistant.AssistantTraceBuffer
+import circolareplus.ai.assistant.AssistantTraceSink
 import circolareplus.ai.EventDraft
 import circolareplus.ai.HeuristicClassification
 import circolareplus.ai.AnalysisActivity
@@ -283,11 +285,30 @@ fun MainAppShell(
     val inFlightTier = remember { mutableMapOf<Int, Int>() }
     val analysisJobs = remember { mutableMapOf<Int, Job>() }
     val analysisTitles = remember { mutableMapOf<Int, String>() }
+    val assistantBackgroundTasks = remember { mutableStateMapOf<String, String>() }
+    val assistantJobs = remember { mutableMapOf<String, Job>() }
+    val assistantTraceStatus = remember { mutableStateMapOf<String, String>() }
+    val assistantTraceSteps = remember { mutableStateMapOf<String, List<String>>() }
+    val assistantTraceReasoning = remember { mutableStateMapOf<String, String>() }
+    // Lo stato letto dalla notifica di Android (servizio in primo piano con il tasto Stop).
+    fun publishAnalysisActivity() {
+        val running = runningLocalClassification ?: cloudClassification.firstOrNull()
+        AnalysisActivity.update(
+            AnalysisActivity.State(
+                running = running,
+                runningTitle = running?.let { analysisTitles[it] } ?: "",
+                onDevice = running != null && running == runningLocalClassification,
+                queued = queuedClassification.toList(),
+                assistantTasks = assistantBackgroundTasks.toMap()
+            )
+        )
+    }
+
     LaunchedEffect(aiPolicy.aiEnabled, aiPolicy.services) {
         if (!aiPolicy.aiEnabled || "CIRCULARS" !in aiPolicy.services) {
             analysisJobs.values.toList().forEach { it.cancel() }
             analysisJobs.clear()
-            AnalysisActivity.update(AnalysisActivity.State())
+            publishAnalysisActivity()
         }
     }
 
@@ -311,19 +332,6 @@ fun MainAppShell(
     fun storeClassification(classification: CircularAiClassification) {
         classifications[classification.circularNumber] = classification
         AppContainer.settings.saveClassification(classification)
-    }
-
-    // Lo stato letto dalla notifica di Android (servizio in primo piano con il tasto Stop).
-    fun publishAnalysisActivity() {
-        val running = runningLocalClassification ?: cloudClassification.firstOrNull()
-        AnalysisActivity.update(
-            AnalysisActivity.State(
-                running = running,
-                runningTitle = running?.let { analysisTitles[it] } ?: "",
-                onDevice = running != null && running == runningLocalClassification,
-                queued = queuedClassification.toList()
-            )
-        )
     }
 
     /**
@@ -1534,26 +1542,54 @@ fun MainAppShell(
         }
     }
 
+    fun setAssistantBackgroundTask(taskId: String, label: String) {
+        assistantBackgroundTasks[taskId] = label
+        publishAnalysisActivity()
+    }
+
+    fun clearAssistantBackgroundTask(taskId: String) {
+        assistantBackgroundTasks.remove(taskId)
+        publishAnalysisActivity()
+    }
+
+    fun stopAssistantTask(taskId: String) {
+        assistantJobs.remove(taskId)?.cancel()
+        pendingAssistantConversations -= taskId
+        assistantAgentPhases.remove(taskId)
+        assistantTraceStatus.remove(taskId)
+        assistantTraceSteps.remove(taskId)
+        assistantTraceReasoning.remove(taskId)
+        clearAssistantBackgroundTask(taskId)
+    }
+
     fun recoverAssistantAction(messageId: String) {
         val conversationId = assistantConversationId
         val userId = currentUser?.id ?: return
         val plan = assistantMessages.firstOrNull { it.id == messageId }?.actionPlan ?: return
         val operationId = plan.operationId ?: return
-        coroutineScope.launch {
+        val taskId = "recover-$operationId"
+        setAssistantBackgroundTask(taskId, "Verifica operazione calendario…")
+        AnalysisActivity.scope.launch {
             try {
                 val operation = AppContainer.acaRepository.operation(operationId)
                 if (currentUser?.id == userId) applyAssistantOperation(conversationId, messageId, operation)
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { appendAssistantMessage(conversationId, AssistantMessage(id = "recover-${currentTimeMillis()}", author = AssistantAuthor.ASSISTANT, text = "Stato non disponibile. Nessuna nuova azione inviata: riprova la verifica.", isError = true)) }
+            finally { clearAssistantBackgroundTask(taskId) }
         }
     }
 
     fun cancelAssistantAction(messageId: String, conversationId: String = assistantConversationId, originalPlan: circolareplus.ai.assistant.AssistantActionPlan? = null) {
         val plan = originalPlan ?: assistantMessages.firstOrNull { it.id == messageId }?.actionPlan
         updateAssistantMessage(conversationId, messageId) { it.copy(actionStatus = AssistantActionStatus.CANCELLED, awaitingActionInput = false) }
-        plan?.operationId?.let { id -> coroutineScope.launch {
-            try { AppContainer.acaRepository.cancel(id) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
-        } }
+        plan?.operationId?.let { id ->
+            val taskId = "cancel-$id"
+            setAssistantBackgroundTask(taskId, "Annullamento azione calendario…")
+            AnalysisActivity.scope.launch {
+                try { AppContainer.acaRepository.cancel(id) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                finally { clearAssistantBackgroundTask(taskId) }
+            }
+        }
     }
 
     fun confirmAssistantAction(messageId: String) {
@@ -1566,7 +1602,9 @@ fun MainAppShell(
         updateAssistantMessage(conversationId, messageId) { it.copy(actionStatus = AssistantActionStatus.RUNNING) }
         pendingAssistantConversations += conversationId
         assistantAgentPhases[conversationId] = AssistantAgentPhase.EXECUTING
-        coroutineScope.launch {
+        assistantTraceStatus[conversationId] = "Salvo e verifico nel calendario…"
+        setAssistantBackgroundTask(conversationId, "Salvo e verifico nel calendario…")
+        val job = AnalysisActivity.scope.launch {
             try {
                 val result = AppContainer.acaRepository.confirm(operationId, digest)
                 if (currentUser?.id == userAtConfirmation.id) applyAssistantOperation(conversationId, messageId, result)
@@ -1580,10 +1618,16 @@ fun MainAppShell(
                     ))
                 }
             } finally {
+                if (assistantJobs[conversationId] === coroutineContext[Job]) assistantJobs.remove(conversationId)
                 pendingAssistantConversations -= conversationId
                 assistantAgentPhases.remove(conversationId)
+                assistantTraceStatus.remove(conversationId)
+                assistantTraceSteps.remove(conversationId)
+                assistantTraceReasoning.remove(conversationId)
+                clearAssistantBackgroundTask(conversationId)
             }
         }
+        assistantJobs[conversationId] = job
     }
 
     fun askAssistant(question: String, screenContext:String="") {
@@ -1619,12 +1663,43 @@ fun MainAppShell(
         // gli arriva a parte, come domanda corrente.
         assistantAttachments.remove(conversationId)
         pendingAssistantConversations += conversationId
+        val traceBuffer = AssistantTraceBuffer()
+        assistantTraceStatus[conversationId] = if (requestedMode == AssistantMode.GENERAL) "Leggo il contesto…" else "Preparo la risposta…"
+        assistantTraceSteps[conversationId] = emptyList()
+        assistantTraceReasoning[conversationId] = ""
         if (requestedMode == AssistantMode.GENERAL) {
             assistantAgentPhases[conversationId] = AssistantAgentPhase.READING
         }
+        setAssistantBackgroundTask(conversationId, "AILA sta elaborando la risposta…")
         saveAssistantConversation()
 
-        coroutineScope.launch {
+        val traceSink = AssistantTraceSink(
+            onStatus = { status ->
+                AnalysisActivity.scope.launch(Dispatchers.Main) {
+                    if (conversationId !in pendingAssistantConversations) return@launch
+                    traceBuffer.addStatus(status)
+                    assistantTraceStatus[conversationId] = status
+                    assistantTraceSteps[conversationId] = traceBuffer.steps
+                    setAssistantBackgroundTask(conversationId, status)
+                }
+            },
+            onThoughtDelta = { delta ->
+                AnalysisActivity.scope.launch(Dispatchers.Main) {
+                    if (conversationId !in pendingAssistantConversations) return@launch
+                    traceBuffer.appendThought(delta)
+                    assistantTraceReasoning[conversationId] = traceBuffer.reasoning
+                }
+            },
+            onThoughtReset = {
+                AnalysisActivity.scope.launch(Dispatchers.Main) {
+                    if (conversationId !in pendingAssistantConversations) return@launch
+                    traceBuffer.resetThought()
+                    assistantTraceReasoning[conversationId] = ""
+                }
+            }
+        )
+
+        val job = AnalysisActivity.scope.launch {
             try {
                 val attachedSources = sourceFiles.mapNotNull { reference ->
                     // Previous temporary originals can expire; they must not block every later turn.
@@ -1711,29 +1786,31 @@ fun MainAppShell(
                 }
                 // Mutations require a verified current snapshot; stale data may only support read answers.
                 if (calendarActionRequest && calendarWarning != null) error(calendarWarning)
-                val reply = AppContainer.newAssistant().ask(
-                    question = trimmed,
-                    history = history,
-                    mode = requestedMode,
-                    onAgentPhase = { assistantAgentPhases[conversationId] = it },
-                    knowledge = AssistantKnowledge(
-                        todayIso = circolareplus.util.today().toIso(),
-                        user = userAtRequest,
-                        profile = currentProfile,
-                        classLessonHours = circolareplus.data.ClassSchedule.lessonHours,
-                        classLabel = myClassLabel,
-                        calendarWarning = calendarWarning,
-                        classmates = classmates,
-                        circulars = circulars,
-                        classifications = classifications.toMap(),
-                        calendarEvents = calendarEvents,
-                        proposals = boardProposals,
-                        dynamic = boardUnavailable?.let { dynamic.copy(unavailable = dynamic.unavailable + it) } ?: dynamic,
-                        gita = gita,
-                        attachedSources = attachedSources,
-                        screenContext = screenContext
+                val reply = withContext(traceSink) {
+                    AppContainer.newAssistant().ask(
+                        question = trimmed,
+                        history = history,
+                        mode = requestedMode,
+                        onAgentPhase = { assistantAgentPhases[conversationId] = it },
+                        knowledge = AssistantKnowledge(
+                            todayIso = circolareplus.util.today().toIso(),
+                            user = userAtRequest,
+                            profile = currentProfile,
+                            classLessonHours = circolareplus.data.ClassSchedule.lessonHours,
+                            classLabel = myClassLabel,
+                            calendarWarning = calendarWarning,
+                            classmates = classmates,
+                            circulars = circulars,
+                            classifications = classifications.toMap(),
+                            calendarEvents = calendarEvents,
+                            proposals = boardProposals,
+                            dynamic = boardUnavailable?.let { dynamic.copy(unavailable = dynamic.unavailable + it) } ?: dynamic,
+                            gita = gita,
+                            attachedSources = attachedSources,
+                            screenContext = screenContext
+                        )
                     )
-                )
+                }
 
                 if (currentUser?.id != userAtRequest?.id) return@launch
 
@@ -1746,6 +1823,7 @@ fun MainAppShell(
                     history.filter { it.actionStatus == AssistantActionStatus.AWAITING_CONFIRMATION }
                         .forEach { cancelAssistantAction(it.id, conversationId, it.actionPlan) }
                 }
+                val savedReasoning = reply.reasoningSummary.ifBlank { traceBuffer.buildSummary() }
                 assistantAgentPhases.remove(conversationId)
                 delay(140)
                 assistantMessageCounter++
@@ -1761,29 +1839,47 @@ fun MainAppShell(
                         actionPlan = verifiedPlan,
                         actionStatus = if (verifiedPlan != null) AssistantActionStatus.AWAITING_CONFIRMATION else null,
                         awaitingActionInput = reply.awaitingActionInput,
-                        readContext = circolareplus.ai.assistant.AssistantReadTools.boundedEvidence(reply.readContext)
+                        readContext = circolareplus.ai.assistant.AssistantReadTools.boundedEvidence(reply.readContext),
+                        reasoningSummary = savedReasoning
                     )
+                )
+                AnalysisActivity.notifyAssistantFinished(
+                    conversationId = conversationId,
+                    title = if (reply.isError) "AILA non è riuscito a rispondere" else "AILA ha risposto",
+                    preview = reply.text.replace('\n', ' ').trim().take(180),
+                    isError = reply.isError
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val messageText = "${e::class.simpleName}: ${e.message ?: "nessun dettaglio"}"
                 assistantMessageCounter++
                 appendAssistantMessage(
                     conversationId,
                     AssistantMessage(
                         id = "e${currentTimeMillis()}-$assistantMessageCounter",
                         author = AssistantAuthor.ASSISTANT,
-                        text = "${e::class.simpleName}: ${e.message ?: "nessun dettaglio"}",
+                        text = messageText,
                         isError = true
                     )
                 )
+                AnalysisActivity.notifyAssistantFinished(
+                    conversationId = conversationId,
+                    title = "AILA non è riuscito a rispondere",
+                    preview = messageText.take(180),
+                    isError = true
+                )
             } finally {
-                // Nel `finally` perche' vale per tutti e tre gli esiti: risposta, errore
-                // riportato dall'assistente ed eccezione inattesa.
+                if (assistantJobs[conversationId] === coroutineContext[Job]) assistantJobs.remove(conversationId)
                 pendingAssistantConversations -= conversationId
                 assistantAgentPhases.remove(conversationId)
+                assistantTraceStatus.remove(conversationId)
+                assistantTraceSteps.remove(conversationId)
+                assistantTraceReasoning.remove(conversationId)
+                clearAssistantBackgroundTask(conversationId)
             }
         }
+        assistantJobs[conversationId] = job
     }
 
     fun reloadCalendar() { calendarRefreshTrigger++; briefRefreshTrigger++ }
@@ -1839,6 +1935,9 @@ fun MainAppShell(
             NotificationKind.TRIP.key -> { isInGitaScreen = true }
             NOTIFICATION_CATEGORY_PROFILE -> {
                 isInProfileScreen = true
+            }
+            "assistant" -> {
+                isInAssistantScreen = true
             }
             // Categoria sconosciuta/vuota (es. push generica senza tipo): nessuna destinazione
             // certa, si resta dove si è.
@@ -2226,6 +2325,9 @@ fun MainAppShell(
     // Il tasto Stop della notifica di Android.
     LaunchedEffect(user.id) {
         AnalysisActivity.stopRequests.collect { number -> stopClassification(number) }
+    }
+    LaunchedEffect(user.id) {
+        AnalysisActivity.assistantStopRequests.collect { taskId -> stopAssistantTask(taskId) }
     }
     // Ore di lezione della classe (5 o 6): il calendario offre solo quelle.
     LaunchedEffect(user.id) {
@@ -3120,8 +3222,11 @@ fun MainAppShell(
             appendAssistantMessage(target,AssistantMessage("attachment-limit-${currentTimeMillis()}",AssistantAuthor.ASSISTANT,"Puoi allegare al massimo 5 file per messaggio. Rimuovine uno prima di aggiungerne un altro.",isError=true))
             return
         }
+        val statusLabel = if (file.mime.startsWith("audio/")) "Trascrivo l’audio…" else "Elaboro l’allegato…"
         pendingAssistantConversations+=target
-        coroutineScope.launch {
+        assistantTraceStatus[target] = statusLabel
+        setAssistantBackgroundTask(target, statusLabel)
+        val job = AnalysisActivity.scope.launch {
             var spoken:String?=null
             assistantAgentPhases[target]=if(file.mime.startsWith("audio/"))AssistantAgentPhase.TRANSCRIBING else AssistantAgentPhase.READING
             try{
@@ -3135,10 +3240,19 @@ fun MainAppShell(
                 if(voice)AppContainer.localContents.entry(attached.localId)?.let{spoken=AppContainer.localContents.text(it)}
             }catch(e:CancellationException){throw e}catch(e:Exception){
                 appendAssistantMessage(target,AssistantMessage("attachment-${currentTimeMillis()}",AssistantAuthor.ASSISTANT,e.message?:"Allegato non disponibile",isError=true))
-            }finally{pendingAssistantConversations.remove(target);assistantAgentPhases.remove(target)}
+            }finally{
+                if (assistantJobs[target] === coroutineContext[Job]) assistantJobs.remove(target)
+                pendingAssistantConversations.remove(target)
+                assistantAgentPhases.remove(target)
+                assistantTraceStatus.remove(target)
+                assistantTraceSteps.remove(target)
+                assistantTraceReasoning.remove(target)
+                clearAssistantBackgroundTask(target)
+            }
             // Only a voice recorded as a user message is an instruction. Imported audio stays a source.
             if(voice&&assistantConversationId==target)spoken?.takeIf{it.isNotBlank()}?.let{askAssistant(it)}
         }
+        assistantJobs[target] = job
     }
     // Material: fondo pieno dietro alle tab, perche' in "fade through" le tab stesse svaniscono.
     // Liquid Glass: con un menu dal basso aperto l'app dietro si sfoca, cosi' il foglio di vetro
@@ -5428,6 +5542,10 @@ fun MainAppShell(
                         } },
                         onConfirmAction = { confirmAssistantAction(it) },
                         agentPhase = assistantAgentPhases[assistantConversationId],
+                        thinkingStatus = assistantTraceStatus[assistantConversationId],
+                        thinkingSteps = assistantTraceSteps[assistantConversationId].orEmpty(),
+                        thinkingReasoning = assistantTraceReasoning[assistantConversationId].orEmpty(),
+                        onStopThinking = { stopAssistantTask(assistantConversationId) },
                         onCancelAction = { cancelAssistantAction(it) },
                         onRecoverAction = { recoverAssistantAction(it) },
                         onBackClick = { assistantBack() },

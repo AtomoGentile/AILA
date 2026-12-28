@@ -1,8 +1,13 @@
 package circolareplus.ai
 
+import circolareplus.ai.assistant.emitAssistantStatus
+import circolareplus.ai.assistant.emitAssistantThoughtDelta
+import circolareplus.ai.assistant.emitAssistantThoughtReset
+import circolareplus.ai.assistant.extractStreamingReasoning
 import circolareplus.domain.model.CircularAiClassification
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.retry
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
@@ -202,6 +207,7 @@ class AilaCloudClassifier(
         }
 
         if (prompt.feature != AiFeature.CHAT) return AiTextResult.Failure(firstReason)
+        emitAssistantStatus("AILA Cloud non disponibile, passo alla riserva…")
         val fallback = personal.generateAnswer(prompt)
         if (fallback is AiTextResult.Success) return fallback
         val fallbackReason = (fallback as AiTextResult.Failure).reason
@@ -259,11 +265,16 @@ class AilaCloudClassifier(
      */
     private suspend fun chatOrTimeout(request: AilaChatRequest): AilaChatResult {
         val chatResult = try {
-            withTimeoutOrNull(attemptTimeoutMs ?: Long.MAX_VALUE) { postChat(request) }
-                ?: return AilaChatResult.Failure(
-                    "Il servizio di AILA non ha risposto entro ${attemptTimeoutMs?.div(1000)} secondi.",
-                    isDailyQuota = false
-                )
+            val timeoutMs = attemptTimeoutMs
+            if (timeoutMs == null) {
+                postChat(request)
+            } else {
+                withTimeoutOrNull(timeoutMs) { postChat(request) }
+                    ?: return AilaChatResult.Failure(
+                        "Il servizio di AILA non ha risposto entro ${timeoutMs / 1000} secondi.",
+                        isDailyQuota = false
+                    )
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: HttpRequestTimeoutException) {
@@ -282,13 +293,14 @@ class AilaCloudClassifier(
 
     /** Una sola richiesta HTTP, senza nessuna politica di ritentativo dietro alle spalle. */
     private suspend fun postChat(request: AilaChatRequest): AilaChatResult {
+        emitAssistantStatus("Chiedo ad AILA Cloud (Gemma 4)…")
         val response = httpClient.post("${apiBaseUrl()}/api/ai/chat") {
             // Niente ritentativi del client condiviso: un 429 di fine quota e' definitivo,
             // e rimandarla da noi non rigenera neuron.
             retry { noRetry() }
             timeout {
-                requestTimeoutMillis = 90_000
-                socketTimeoutMillis = 90_000
+                requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
             }
             header(HttpHeaders.Authorization, "Bearer ${authToken()}")
             contentType(ContentType.Application.Json)
@@ -302,6 +314,13 @@ class AilaCloudClassifier(
                 null
             }
             val text = result?.get("text")?.jsonPrimitive?.contentOrNull
+            val reasoning = result?.get("reasoning")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+                ?: text?.let(::extractStreamingReasoning)?.takeIf { it.isNotBlank() }
+            if (!reasoning.isNullOrBlank()) {
+                emitAssistantThoughtReset()
+                emitAssistantThoughtDelta(reasoning)
+            }
             return if (text.isNullOrBlank()) {
                 AilaChatResult.Failure("Il servizio di AILA ha risposto senza contenuti.", false)
             } else {

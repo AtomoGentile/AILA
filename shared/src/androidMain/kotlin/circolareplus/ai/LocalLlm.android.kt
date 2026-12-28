@@ -153,11 +153,34 @@ actual class LocalLlm actual constructor() {
                 //
                 // Chiudere il Flow ferma la generazione, quindi `takeWhile` basta da solo: non
                 // serve la cancellazione esplicita che richiedeva il runtime precedente.
-                val completed = withTimeoutOrNull(timeoutMillis) {
+                val trace = kotlin.coroutines.coroutineContext[circolareplus.ai.assistant.AssistantTraceSink]
+                var lastThought = ""
+                if (enableThinking) trace?.onThoughtReset?.invoke()
+
+                val block: suspend () -> String = {
                     conversation.sendMessageAsync(userPrompt)
                         .takeWhile { !stopWhen(accumulated.toString()) }
-                        .collect { accumulated.append(it.toString()) }
+                        .collect {
+                            accumulated.append(it.toString())
+                            if (trace != null && enableThinking) {
+                                val current = circolareplus.ai.assistant.extractStreamingReasoning(accumulated.toString())
+                                if (current.isNotEmpty() && current != lastThought) {
+                                    if (current.startsWith(lastThought)) {
+                                        trace.onThoughtDelta(current.substring(lastThought.length))
+                                    } else {
+                                        trace.onThoughtReset()
+                                        trace.onThoughtDelta(current)
+                                    }
+                                    lastThought = current
+                                }
+                            }
+                        }
                     accumulated.toString()
+                }
+                val completed = if (timeoutMillis <= 0L) {
+                    block()
+                } else {
+                    withTimeoutOrNull(timeoutMillis) { block() }
                 }
 
                 completed ?: throw IllegalStateException(

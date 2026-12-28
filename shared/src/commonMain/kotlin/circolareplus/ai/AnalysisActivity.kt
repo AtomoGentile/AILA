@@ -47,38 +47,71 @@ object AnalysisActivity {
         /** `true` se l'analisi in corso usa il modello sul telefono (e quindi scalda e consuma). */
         val onDevice: Boolean = false,
         /** Circolari in attesa del loro turno. */
-        val queued: List<Int> = emptyList()
+        val queued: List<Int> = emptyList(),
+        /** Lavori dell'assistente / ACA / allegati in corso (id -> descrizione breve). */
+        val assistantTasks: Map<String, String> = emptyMap()
     ) {
-        val isIdle: Boolean get() = running == null && queued.isEmpty()
+        val isIdle: Boolean get() = running == null && queued.isEmpty() && assistantTasks.isEmpty()
 
         /**
-         * Se il sistema deve tenere viva l'app in background: un'analisi sul telefono (dura
-         * minuti) o una coda. Le analisi con Gemini durano pochi secondi e non servono.
+         * Se il sistema deve tenere viva l'app in background: qualunque analisi (cloud o locale),
+         * coda, o operazione dell'assistente / ACA / allegato in corso.
          */
-        val needsKeepAlive: Boolean get() = (running != null && onDevice) || queued.isNotEmpty()
+        val needsKeepAlive: Boolean
+            get() = running != null || queued.isNotEmpty() || assistantTasks.isNotEmpty()
 
         /** Titolo della notifica (Android) o del task di sistema (iOS). */
         val displayTitle: String
-            get() = running?.let { "Analisi della circolare n. $it" } ?: "Analisi circolari in coda"
+            get() = when {
+                assistantTasks.isNotEmpty() && running == null -> "AILA sta elaborando"
+                running != null -> "Analisi della circolare n. $running"
+                else -> "Analisi circolari in coda"
+            }
 
-        /** Riga sotto il titolo: titolo della circolare e quante ne restano in coda. */
+        /** Riga sotto il titolo: stato corrente del lavoro in esecuzione. */
         val displayDetail: String
             get() = buildString {
+                val activeAssistant = assistantTasks.values.lastOrNull().orEmpty()
+                if (activeAssistant.isNotBlank() && running == null) {
+                    append(activeAssistant)
+                    if (assistantTasks.size > 1) {
+                        append(" · ${assistantTasks.size} attività")
+                    }
+                    return@buildString
+                }
                 if (runningTitle.isNotBlank()) append(runningTitle)
                 if (queued.isNotEmpty()) {
                     if (isNotEmpty()) append(" · ")
                     append(if (queued.size == 1) "1 in coda" else "${queued.size} in coda")
                 }
+                if (assistantTasks.isNotEmpty()) {
+                    if (isNotEmpty()) append(" · ")
+                    append(if (assistantTasks.size == 1) activeAssistant.ifBlank { "1 risposta in corso" } else "${assistantTasks.size} attività assistant")
+                }
             }
     }
+
+    data class AssistantCompletion(
+        val conversationId: String,
+        val title: String,
+        val preview: String,
+        val isError: Boolean
+    )
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
     private val _stopRequests = MutableSharedFlow<Int>(extraBufferCapacity = 32)
-
     /** Numeri di circolare di cui qualcuno (la notifica) ha chiesto lo stop. */
     val stopRequests: SharedFlow<Int> = _stopRequests.asSharedFlow()
+
+    private val _assistantStopRequests = MutableSharedFlow<String>(extraBufferCapacity = 32)
+    /** ID conversazione/task dell'assistente di cui è stato chiesto lo stop dalla notifica/sistema. */
+    val assistantStopRequests: SharedFlow<String> = _assistantStopRequests.asSharedFlow()
+
+    private val _assistantCompletions = MutableSharedFlow<AssistantCompletion>(extraBufferCapacity = 16)
+    /** Esiti delle risposte completate (usati per notificare quando l'app è in background). */
+    val assistantCompletions: SharedFlow<AssistantCompletion> = _assistantCompletions.asSharedFlow()
 
     fun update(state: State) {
         _state.value = state
@@ -88,12 +121,20 @@ object AnalysisActivity {
         _stopRequests.tryEmit(circularNumber)
     }
 
+    fun requestStopAssistant(taskId: String) {
+        _assistantStopRequests.tryEmit(taskId)
+    }
+
+    fun notifyAssistantFinished(conversationId: String, title: String, preview: String, isError: Boolean) {
+        _assistantCompletions.tryEmit(AssistantCompletion(conversationId, title, preview, isError))
+    }
+
     /**
-     * Ferma l'analisi in corso e tutta la coda: chi preme Stop dalla notifica (o annulla il task
-     * di sistema su iOS) vuole che il telefono smetta di lavorare, non passare alla successiva.
+     * Ferma l'analisi in corso, tutta la coda e gli eventuali task dell'assistente attivi.
      */
     fun requestStopAll() {
         val current = _state.value
         (listOfNotNull(current.running) + current.queued).forEach { requestStop(it) }
+        current.assistantTasks.keys.forEach { requestStopAssistant(it) }
     }
 }

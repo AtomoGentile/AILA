@@ -34,7 +34,7 @@ interface ChatMessage {
 
 /** Workers AI restituisce i modelli chat come Chat Completion; `response` copre il formato legacy. */
 interface WorkersAiChatResult {
-  choices?: Array<{ message?: { content?: string | null } }>;
+  choices?: Array<{ message?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null } }>;
   response?: string;
 }
 
@@ -193,7 +193,12 @@ ai.post('/chat', bodyLimit({maxSize:256*1024}), async (c) => {
     }, 502);
   }
 
-  const completionText = result?.choices?.[0]?.message?.content;
+  const msg = result?.choices?.[0]?.message;
+  const completionText = msg?.content;
+  const rawReasoning = msg?.reasoning_content ?? msg?.reasoning;
+  const reasoning = typeof rawReasoning === 'string' && rawReasoning.trim()
+    ? rawReasoning.trim()
+    : undefined;
   const text = typeof completionText === 'string'
     ? completionText.trim()
     : typeof result?.response === 'string'
@@ -202,7 +207,7 @@ ai.post('/chat', bodyLimit({maxSize:256*1024}), async (c) => {
   if (!text) {
     return c.json({ error: 'Il modello ha risposto vuoto' , reason: 'AI_ERROR' }, 502);
   }
-  return c.json({ text, model: MODEL });
+  return c.json(reasoning ? { text, model: MODEL, reasoning } : { text, model: MODEL });
 });
 
 export default ai;

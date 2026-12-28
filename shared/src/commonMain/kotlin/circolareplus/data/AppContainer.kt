@@ -55,9 +55,6 @@ import kotlinx.coroutines.SupervisorJob
  * progetto ed è facilmente sostituibile in seguito senza toccare le screen, che ricevono
  * sempre dati e callback dall'esterno.
  */
-/** Tempo massimo per ciascun tentativo di risposta dell'assistente: il primo modello, poi la riserva. */
-private const val ASSISTANT_ATTEMPT_MS = circolareplus.ai.ASSISTANT_ANSWER_ATTEMPT_TIMEOUT_MS
-
 object AppContainer {
     val localContents by lazy { circolareplus.data.repository.LocalContentRepository(
         circolareplus.platform.createLocalContentStorage(), { settings.currentUserId }
@@ -177,7 +174,7 @@ object AppContainer {
 
     fun newAssistant(): AilaAssistant = AilaAssistant(
         classifierFactory = {
-            newAiClassifier(answerAttemptTimeoutMs = ASSISTANT_ATTEMPT_MS, forAssistant = true)
+            newAiClassifier(answerAttemptTimeoutMs = null, forAssistant = true)
         },
         circularsRepository = circularsRepository,
         pdfTextExtractor = pdfTextExtractor,

@@ -121,10 +121,11 @@ class AilaAssistant internal constructor(
         val classifier = classifierFactory()
         val searchQuery = AssistantContext.searchQuery(question, history)
         var known = knowledge.copy(textHits = textHitsFor(question))
-        var texts = fetchCircularTexts(
-            AssistantContext.mostRelevantCirculars(known, searchQuery, PREFETCHED_CIRCULARS),
-            known.circulars, budgetMs = PREFETCH_BUDGET_MS
-        )
+        val prefetchNumbers = AssistantContext.mostRelevantCirculars(known, searchQuery, PREFETCHED_CIRCULARS)
+        if (prefetchNumbers.isNotEmpty()) {
+            emitAssistantStatus("Leggo le circolari attinenti (${prefetchNumbers.joinToString { "n. $it" }})…")
+        }
+        var texts = fetchCircularTexts(prefetchNumbers, known.circulars, budgetMs = PREFETCH_BUDGET_MS)
         val observations = mutableListOf<String>()
         val seenQueries = mutableSetOf<AssistantCalendarQuery>()
         val seenSearches = mutableSetOf<String>()
@@ -146,6 +147,7 @@ class AilaAssistant internal constructor(
         for (round in 0 until AssistantReadTools.MAX_ROUNDS) {
             val canRead = round < AssistantReadTools.MAX_ROUNDS - 1
             onAgentPhase(AssistantAgentPhase.WRITING)
+            emitAssistantStatus(if (round == 0) "Elaboro la richiesta…" else "Aggiorno la risposta con i nuovi dati…")
             var result = classifier.generateAnswer(
                 AssistantPrompt.builderFor(known, history, question, texts, searchQuery, mode, canRead, effortLevel = effortLevel)
                     .withAttachmentServices(known.attachedSources.map { it.file.service }.toSet())
@@ -160,6 +162,7 @@ class AilaAssistant internal constructor(
                 !explicitCalendarRequest && !parsed.incomplete && parsed.answer.isNotBlank() && parsed.actionRequest.isBlank() &&
                 parsed.calendarQueries.isEmpty() && parsed.needsCircularText.isEmpty() && parsed.searches.isEmpty()) {
                 reviewAttempted = true
+                emitAssistantStatus("Verifico completezza della risposta…")
                 val verifiedCandidate = AssistantReply(
                     parsed.answer,
                     sources = checkedSources(parsed, searchQuery, known),
@@ -219,6 +222,9 @@ class AilaAssistant internal constructor(
                 )
             }
             onAgentPhase(AssistantAgentPhase.READING)
+            if (queries.isNotEmpty()) emitAssistantStatus("Controllo gli eventi in calendario…")
+            if (searches.isNotEmpty()) emitAssistantStatus("Cerco nelle circolari: ${searches.joinToString()}…")
+            if (requested.isNotEmpty()) emitAssistantStatus("Apro le circolari ${requested.joinToString { "n. $it" }}…")
             if (reviewIncomplete) readsAfterReview = true
             queries.forEach { observations += AssistantReadTools.execute(it, known, studyOnly) }
             val searched = searchedTexts(searches, texts.keys)
@@ -256,6 +262,7 @@ class AilaAssistant internal constructor(
             knowledge.circulars, budgetMs = PREFETCH_BUDGET_MS
         )
         onAgentPhase(AssistantAgentPhase.PLANNING)
+        emitAssistantStatus("Preparo le azioni sul calendario…")
         val classifier = classifierFactory()
         val services = knowledge.attachedSources.map { it.file.service }.toSet()
         val explicitDates = missingDatesRequest?.let {
@@ -269,6 +276,7 @@ class AilaAssistant internal constructor(
             ?.actionPlan?.actions.orEmpty().filter { it.tool == "calendar.create" } else emptyList()
         var issue: String? = null
         repeat(2) { attempt ->
+            if (attempt > 0) emitAssistantStatus("Correggo la bozza del calendario…")
             val request = if (issue == null) planningRequest else "$planningRequest\n\nEsito del controllo sulla bozza: $issue"
             val result = classifier.generateAnswer(
                 AssistantActionPrompt.builderFor(knowledge, history, request, texts, searchQuery, repair = attempt > 0)

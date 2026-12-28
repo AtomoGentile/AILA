@@ -106,6 +106,7 @@ class ChainedAiClassifier(
         // Lo stesso builder, non lo stesso prompt: ognuno dei due se lo fa costruire della
         // misura che regge. E' quello che rende la riserva una riserva vera anche quando il
         // primario e' il cloud con il suo contesto largo.
+        circolareplus.ai.assistant.emitAssistantStatus("Primo modello non riuscito, passo alla riserva…")
         val second = attempt { secondary.generateAnswer(prompt) }
         val firstReason = (first as AiTextResult.Failure).reason
         if (second is AiTextResult.Success) {
