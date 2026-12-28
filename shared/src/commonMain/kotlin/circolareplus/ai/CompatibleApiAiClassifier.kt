@@ -1,9 +1,15 @@
 package circolareplus.ai
 
+import circolareplus.ai.assistant.emitAssistantStatus
+import circolareplus.ai.assistant.emitAssistantThoughtDelta
+import circolareplus.ai.assistant.emitAssistantThoughtReset
+import circolareplus.ai.assistant.extractStreamingReasoning
 import circolareplus.domain.model.CircularAiClassification
 import circolareplus.domain.model.CircularRelevanceBadge
 import circolareplus.domain.model.ExtractedDeadline
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -213,11 +219,11 @@ class CompatibleApiAiClassifier(
         require(apiKey.isNotBlank()) { "Inserisci la chiave API." }
         require(effectiveModel.isNotBlank()) { "Seleziona un modello nel menu dell’Assistant." }
         val endpoint = endpointUrl(effectiveModel)
-        circolareplus.ai.assistant.emitAssistantStatus("Chiedo a ${format.providerName(baseUrl)} ($effectiveModel)…")
+        emitAssistantStatus("Chiedo a ${format.providerName(baseUrl)} ($effectiveModel)…")
         val response = httpClient.post(endpoint) {
-            io.ktor.client.plugins.timeout {
-                requestTimeoutMillis = io.ktor.client.plugins.HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-                socketTimeoutMillis = io.ktor.client.plugins.HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+            timeout {
+                requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
             }
             contentType(ContentType.Application.Json)
             when (format) {
@@ -312,10 +318,10 @@ class CompatibleApiAiClassifier(
             }
         }
         val extractedThought = thought?.takeIf { it.isNotBlank() }
-            ?: text?.let(circolareplus.ai.assistant::extractStreamingReasoning)?.takeIf { it.isNotBlank() }
+            ?: text?.let(::extractStreamingReasoning)?.takeIf { it.isNotBlank() }
         if (!extractedThought.isNullOrBlank()) {
-            circolareplus.ai.assistant.emitAssistantThoughtReset()
-            circolareplus.ai.assistant.emitAssistantThoughtDelta(extractedThought)
+            emitAssistantThoughtReset()
+            emitAssistantThoughtDelta(extractedThought)
         }
         val answer = text?.takeIf { it.isNotBlank() } ?: error("Il provider ha restituito una risposta vuota.")
         val responseModelField = if (format == CompatibleAiFormat.GOOGLE) "modelVersion" else "model"
