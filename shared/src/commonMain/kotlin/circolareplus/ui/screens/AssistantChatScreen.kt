@@ -430,7 +430,8 @@ fun AssistantChatScreen(
                         onClearChat()
                     },
                     onTogglePin = { activeConversationId?.let(onTogglePinConversation) },
-                    onDeleteCurrent = { activeConversationId?.let(onDeleteConversation) ?: onClearChat() }
+                    onDeleteCurrent = { activeConversationId?.let(onDeleteConversation) ?: onClearChat() },
+                    drawerOpenProgress = { drawerProgress.value }
                 )
 
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {

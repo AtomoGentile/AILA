@@ -95,6 +95,11 @@ import circolareplus.design.ailaSheetReveal
 import circolareplus.design.GlassBase
 import circolareplus.design.GlassEdge
 import circolareplus.design.ailaGlassSurface
+import circolareplus.design.AilaLiquidGlassLens
+import circolareplus.design.ailaLiquidGlassBarOptics
+import circolareplus.design.ailaLiquidGlassBarShadow
+import circolareplus.design.liquidGlassRefraction
+import circolareplus.design.ailaPressScale
 import circolareplus.design.GlassPageFrame
 import circolareplus.design.GlassPageMotion
 import circolareplus.design.LocalGlassPageMotion
@@ -8647,33 +8652,112 @@ private fun FloatingTabBar(
             .padding(horizontal = AppTheme.Space16, vertical = AppTheme.Space12),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier
-                // Su tablet e iPad la pillola non si allunga per tutto lo schermo.
-                .widthIn(max = 520.dp)
-                .fillMaxWidth()
-                .height(64.dp)
-                .tabBarSurface(shape, hazeState)
-                .padding(AppTheme.Space8),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (AppTheme.isGlass) {
-                GlassTabBarContent(selectedTab = selectedTab, unreadTabs = unreadTabs, onSelect = onSelect, dragPosition = dragPosition.value)
-            } else {
-                val drag = dragPosition.value
-                MainTab.entries.forEachIndexed { index, tab ->
-                    FloatingTabItem(
-                        tab = tab,
-                        hasUnread = tab in unreadTabs,
-                        selected = tab == selectedTab,
-                        // Trascinando: quanto questa voce e' "attiva" dipende da quanto la sua
-                        // pagina e' vicina (1 = sua pagina piena, 0 = a una pagina o piu').
-                        dragProgress = drag?.let { (1f - kotlin.math.abs(it - index)).coerceIn(0f, 1f) },
-                        onClick = { onSelect(tab) }
+        if (AppTheme.isGlass && !AppTheme.liteEffects) {
+            LiquidGlassTabBarShell(
+                cornerRadius = 32.dp,
+                hazeState = hazeState,
+                modifier = Modifier
+                    // Su tablet e iPad la pillola non si allunga per tutto lo schermo.
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .height(64.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(AppTheme.Space8),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassTabBarContent(
+                        selectedTab = selectedTab,
+                        unreadTabs = unreadTabs,
+                        onSelect = onSelect,
+                        dragPosition = dragPosition.value
                     )
                 }
             }
+        } else {
+            Row(
+                modifier = Modifier
+                    // Su tablet e iPad la pillola non si allunga per tutto lo schermo.
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .tabBarSurface(shape, hazeState)
+                    .padding(AppTheme.Space8),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (AppTheme.isGlass) {
+                    GlassTabBarContent(selectedTab = selectedTab, unreadTabs = unreadTabs, onSelect = onSelect, dragPosition = dragPosition.value)
+                } else {
+                    val drag = dragPosition.value
+                    MainTab.entries.forEachIndexed { index, tab ->
+                        FloatingTabItem(
+                            tab = tab,
+                            hasUnread = tab in unreadTabs,
+                            selected = tab == selectedTab,
+                            // Trascinando: quanto questa voce e' "attiva" dipende da quanto la sua
+                            // pagina e' vicina (1 = sua pagina piena, 0 = a una pagina o piu').
+                            dragProgress = drag?.let { (1f - kotlin.math.abs(it - index)).coerceIn(0f, 1f) },
+                            onClick = { onSelect(tab) }
+                        )
+                    }
+                }
+            }
         }
+    }
+}
+
+/**
+ * 3D true Liquid Glass shell (App only): separates floating dual shadow, refracted live Haze
+ * backdrop, razor-sharp convex dome / Fresnel rim optics, and foreground icons/labels so the
+ * refraction shader bends only the background content — never the text or borders.
+ */
+@Composable
+private fun LiquidGlassTabBarShell(
+    cornerRadius: androidx.compose.ui.unit.Dp,
+    hazeState: dev.chrisbanes.haze.HazeState?,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    val dark = AppTheme.isDarkMode
+    Box(
+        modifier = modifier.ailaLiquidGlassBarShadow(shape)
+    ) {
+        // Layer 1: live blurred & optically refracted backdrop (icons/borders stay outside this layer).
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(shape)
+                .then(
+                    if (hazeState != null) {
+                        Modifier
+                            .liquidGlassRefraction(shape = shape, cornerRadius = cornerRadius)
+                            .hazeEffect(
+                                state = hazeState,
+                                style = dev.chrisbanes.haze.HazeStyle(
+                                    backgroundColor = AppTheme.GlassBase,
+                                    tint = dev.chrisbanes.haze.HazeTint(
+                                        if (dark) Color(0x1C181C26) else Color(0x28FFFFFF)
+                                    ),
+                                    blurRadius = 18.dp,
+                                    noiseFactor = 0.015f
+                                )
+                            )
+                    } else {
+                        Modifier.background(
+                            if (dark) Color(0xB3161924) else Color(0xBFFFFFFF)
+                        )
+                    }
+                )
+        )
+        // Layer 2: sharp 3D dome volume shading, meniscus glint, bottom caustic, inset bevel & Fresnel rim.
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .ailaLiquidGlassBarOptics(shape = shape, cornerRadius = cornerRadius)
+        )
+        // Layer 3: razor-sharp foreground icons, active droplet lens, and labels.
+        content()
     }
 }
 
@@ -8877,6 +8961,26 @@ private fun FloatingTabRail(
             .background(AppTheme.SurfaceWhite).border(1.dp, AppTheme.Hairline, RoundedCornerShape(28.dp))
             .padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             MainTab.entries.forEach { tab -> NothingTabItem(tab, tab == selectedTab, tab in unreadTabs, { onSelect(tab) }) }
+        }
+        return
+    }
+    if (AppTheme.isGlass && !AppTheme.liteEffects) {
+        LiquidGlassTabBarShell(
+            cornerRadius = 36.dp,
+            hazeState = hazeState,
+            modifier = modifier
+                .padding(start = AppTheme.Space12)
+                .width(80.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(AppTheme.Space8),
+                verticalArrangement = Arrangement.spacedBy(AppTheme.Space4),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                MainTab.entries.forEach { tab ->
+                    FloatingRailItem(tab = tab, selected = tab == selectedTab, hasUnread = tab in unreadTabs, onClick = { onSelect(tab) })
+                }
+            }
         }
         return
     }
@@ -9155,8 +9259,12 @@ private fun RowScope.GlassTabBarContent(selectedTab: MainTab, unreadTabs: Set<Ma
         val lensIndex = (lensLeft + lensRight - 1f) / 2f
         val left = androidx.compose.runtime.rememberUpdatedState(itemWidth * lensLeft)
         val right = androidx.compose.runtime.rememberUpdatedState(itemWidth * lensRight)
-        // La lente: vetro un po' piu' chiaro della barra, col suo bordo speculare.
-        Box(
+        val lensStretch = (lensRight - lensLeft - 1f).coerceIn(0f, 1.5f)
+        val lensLift = ((if (following) 0.50f else 0f) + lensStretch * 0.65f).coerceIn(0f, 1f)
+        val liftState = androidx.compose.runtime.rememberUpdatedState(lensLift)
+        // La lente: goccia di vetro 3D rialzata con ombra dinamica, riflesso superiore e bordi speculari.
+        AilaLiquidGlassLens(
+            lift = { liftState.value },
             modifier = Modifier
                 .offset { androidx.compose.ui.unit.IntOffset(left.value.roundToPx(), 0) }
                 .layout { measurable, constraints ->
@@ -9166,14 +9274,11 @@ private fun RowScope.GlassTabBarContent(selectedTab: MainTab, unreadTabs: Set<Ma
                     )
                     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
                 }
-                .ailaGlassSurface(
-                    RoundedCornerShape(percent = 50),
-                    tint = if (AppTheme.isDarkMode) Color(0x1FFFFFFF) else Color(0x59FFFFFF)
-                )
         )
         Row(modifier = Modifier.fillMaxSize()) {
             tabs.forEachIndexed { tabIndex, tab ->
                 val selected = tab == selectedTab
+                val tabInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val ink = androidx.compose.ui.graphics.lerp(
                     AppTheme.TextDark.copy(alpha = 0.75f),
                     AppTheme.PrimaryBlue,
@@ -9183,8 +9288,12 @@ private fun RowScope.GlassTabBarContent(selectedTab: MainTab, unreadTabs: Set<Ma
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .then(
+                            if (!AppTheme.liteEffects && !AppTheme.reduceMotion) Modifier.ailaPressScale(tabInteraction, 0.92f)
+                            else Modifier
+                        )
                         .clickable(
-                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            interactionSource = tabInteraction,
                             indication = null
                         ) { onSelect(tab) }
                         .semantics {
@@ -9196,7 +9305,12 @@ private fun RowScope.GlassTabBarContent(selectedTab: MainTab, unreadTabs: Set<Ma
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    val iconModifier = Modifier.size(22.dp)
+                    val iconModifier = Modifier
+                        .size(22.dp)
+                        .then(
+                            if (!AppTheme.liteEffects) Modifier.ailaSelectionPop(selected && !following)
+                            else Modifier
+                        )
                     UnreadTabIcon(tab in unreadTabs) {
                         when (tab) {
                             MainTab.HOME -> AppIcons.Home(modifier = iconModifier, color = ink)

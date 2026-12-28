@@ -1,5 +1,11 @@
 package circolareplus.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,8 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -23,10 +29,13 @@ import circolareplus.data.remote.dto.PollCalendarSyncPreviewDto
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import circolareplus.design.AilaCard
+import circolareplus.design.AilaDuration
 import circolareplus.design.AilaIconTile
 import circolareplus.design.AppIcons
 import circolareplus.design.AppTheme
 import circolareplus.design.ailaAppear
+import circolareplus.design.ailaFadeSpec
+import circolareplus.design.ailaMoveSpec
 import circolareplus.design.ailaPressable
 import circolareplus.util.formatDayMonth
 import circolareplus.util.weekdayName
@@ -168,6 +177,11 @@ fun PollHistoryScreen(
                                 color = AppTheme.TextMuted, style = MaterialTheme.typography.bodySmall)
                         }
                         Spacer(modifier = Modifier.height(AppTheme.Space12))
+                        val chevronRotation by animateFloatAsState(
+                            targetValue = if (isExpanded) 90f else 0f,
+                            animationSpec = ailaMoveSpec(AilaDuration.Quick),
+                            label = "pollHistoryChevron"
+                        )
                         circolareplus.design.AilaTextButton(
                             onClick = { onToggleResults(poll.id) },
                             modifier = Modifier.fillMaxWidth()
@@ -175,7 +189,7 @@ fun PollHistoryScreen(
                             Text(if (isExpanded) "Chiudi risultati" else "Vedi risultati")
                             Spacer(modifier = Modifier.width(AppTheme.Space4))
                             AppIcons.ChevronRight(
-                                modifier = Modifier.size(14.dp).rotate(if (isExpanded) 90f else 0f),
+                                modifier = Modifier.size(14.dp).graphicsLayer { rotationZ = chevronRotation },
                                 color = AppTheme.PrimaryBlue
                             )
                         }
@@ -211,28 +225,36 @@ fun PollHistoryScreen(
                             Spacer(Modifier.height(AppTheme.Space8))
                         }
 
-                        if (isExpanded) {
-                            Spacer(modifier = Modifier.height(AppTheme.Space4))
-                            HorizontalDivider(color = AppTheme.Hairline)
-                            Spacer(modifier = Modifier.height(AppTheme.Space12))
-                            when {
-                                isLoadingResults -> Text(
-                                    "Calcolo risultati…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = AppTheme.TextFaint
-                                )
-                                resultsError != null -> Text(
-                                    resultsError,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = AppTheme.TintRedInk
-                                )
-                                assignments.isEmpty() -> Text(
-                                    "Nessuna assegnazione (nessun voto ricevuto ancora).",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = AppTheme.TextFaint
-                                )
-                                else -> Column(verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
-                                    assignments.forEach { a -> AssignmentRow(a) }
+                        AnimatedVisibility(
+                            visible = isExpanded,
+                            enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick))
+                                else expandVertically(ailaMoveSpec(AilaDuration.Standard)) + fadeIn(ailaFadeSpec(AilaDuration.Quick)),
+                            exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                else shrinkVertically(ailaMoveSpec(AilaDuration.Quick)) + fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                        ) {
+                            Column {
+                                Spacer(modifier = Modifier.height(AppTheme.Space4))
+                                HorizontalDivider(color = AppTheme.Hairline)
+                                Spacer(modifier = Modifier.height(AppTheme.Space12))
+                                when {
+                                    isLoadingResults -> Text(
+                                        "Calcolo risultati…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppTheme.TextFaint
+                                    )
+                                    resultsError != null -> Text(
+                                        resultsError,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppTheme.TintRedInk
+                                    )
+                                    assignments.isEmpty() -> Text(
+                                        "Nessuna assegnazione (nessun voto ricevuto ancora).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppTheme.TextFaint
+                                    )
+                                    else -> Column(verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
+                                        assignments.forEach { a -> AssignmentRow(a) }
+                                    }
                                 }
                             }
                         }

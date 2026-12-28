@@ -27,6 +27,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -124,7 +125,9 @@ import circolareplus.design.AilaLogoTile
 import circolareplus.design.AppIcons
 import circolareplus.design.AppTheme
 import circolareplus.design.ailaFadeSpec
+import circolareplus.design.ailaMorphClip
 import circolareplus.design.ailaMorphShape
+import circolareplus.design.ailaMoveSpec
 import circolareplus.design.ailaSpatialSpring
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -302,11 +305,21 @@ internal fun assistantModelOptions(
 // =================================================================================================
 
 @Composable
-internal fun AssistantMenuGlyph(modifier: Modifier = Modifier.size(21.dp), color: Color) {
+internal fun AssistantMenuGlyph(
+    modifier: Modifier = Modifier.size(21.dp),
+    color: Color,
+    openProgress: () -> Float = { 0f }
+) {
     Canvas(modifier) {
+        val p = openProgress().coerceIn(0f, 1f)
         val stroke = (size.minDimension * 0.10f).coerceAtLeast(1.8.dp.toPx())
-        drawLine(color, Offset(size.width * 0.14f, size.height * 0.36f), Offset(size.width * 0.86f, size.height * 0.36f), stroke, StrokeCap.Round)
-        drawLine(color, Offset(size.width * 0.14f, size.height * 0.64f), Offset(size.width * 0.86f, size.height * 0.64f), stroke, StrokeCap.Round)
+        // As the history drawer opens, the two bars subtly offset and compact toward the drawer edge.
+        val topStart = size.width * (0.14f + 0.06f * p)
+        val topEnd = size.width * (0.86f - 0.10f * p)
+        val bottomStart = size.width * (0.14f + 0.06f * p)
+        val bottomEnd = size.width * (0.86f - 0.26f * p)
+        drawLine(color, Offset(topStart, size.height * 0.36f), Offset(topEnd, size.height * 0.36f), stroke, StrokeCap.Round)
+        drawLine(color, Offset(bottomStart, size.height * 0.64f), Offset(bottomEnd, size.height * 0.64f), stroke, StrokeCap.Round)
     }
 }
 
@@ -410,6 +423,62 @@ internal fun <T> ailaExpressiveBounceSpring(
     spring(dampingRatio = damping, stiffness = stiffness)
 }
 
+/**
+ * Tactile press scale/fade feedback matching Assistant's expressive spring vocabulary.
+ * Apply BEFORE clip so the whole shape scales cleanly; pair with [assistantPressTint] AFTER clip.
+ */
+@Composable
+private fun Modifier.assistantPressScale(
+    interactionSource: MutableInteractionSource,
+    enabled: Boolean = true,
+    pressedScale: Float = 0.90f
+): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val active = pressed && enabled
+    val scale = animateFloatAsState(
+        targetValue = if (active && !AppTheme.reduceMotion && !AppTheme.isNothing) pressedScale else 1f,
+        animationSpec = if (active) {
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 900f)
+        } else {
+            ailaExpressiveBounceSpring(damping = 0.60f, stiffness = 520f)
+        },
+        label = "assistantBtnScale"
+    )
+    val alpha = animateFloatAsState(
+        targetValue = if (active) 0.86f else 1f,
+        animationSpec = tween(durationMillis = if (active) 60 else 150),
+        label = "assistantBtnAlpha"
+    )
+    return this.graphicsLayer {
+        scaleX = scale.value
+        scaleY = scale.value
+        this.alpha = alpha.value
+    }
+}
+
+/**
+ * Pressed highlight overlay matching the clipped button bounds.
+ * Must be placed AFTER clip / ailaMorphClip so the tint follows the circle or pill contour.
+ */
+@Composable
+private fun Modifier.assistantPressTint(
+    interactionSource: MutableInteractionSource,
+    tint: Color,
+    enabled: Boolean = true
+): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val active = pressed && enabled
+    val overlayAlpha = animateFloatAsState(
+        targetValue = if (active) tint.alpha else 0f,
+        animationSpec = tween(durationMillis = if (active) 60 else 180),
+        label = "assistantBtnTint"
+    )
+    return this.drawBehind {
+        val a = overlayAlpha.value
+        if (a > 0.001f) drawRect(tint.copy(alpha = a))
+    }
+}
+
 @Composable
 internal fun AssistantSettingsGearGlyph(modifier: Modifier = Modifier.size(20.dp), color: Color) {
     // Usa l'icona ufficiale a cursori di AILA: pulita, geometrica e coerente col resto dell'app.
@@ -495,7 +564,8 @@ internal fun AssistantHeaderBar(
     onToggleIncognito: () -> Unit,
     onNewChat: () -> Unit,
     onTogglePin: () -> Unit,
-    onDeleteCurrent: () -> Unit
+    onDeleteCurrent: () -> Unit,
+    drawerOpenProgress: () -> Float = { 0f }
 ) {
     var overflowOpen by remember { mutableStateOf(false) }
     val chevronRotation by animateFloatAsState(
@@ -513,6 +583,16 @@ internal fun AssistantHeaderBar(
         animationSpec = tween(180),
         label = "modelPickerPillBg"
     )
+    val incognitoBg by animateColorAsState(
+        targetValue = if (isIncognito) palette.accent else Color.Transparent,
+        animationSpec = tween(if (AppTheme.reduceMotion) 60 else 180),
+        label = "incognitoBg"
+    )
+    val menuInteraction = remember { MutableInteractionSource() }
+    val pickerInteraction = remember { MutableInteractionSource() }
+    val newChatInteraction = remember { MutableInteractionSource() }
+    val overflowInteraction = remember { MutableInteractionSource() }
+    val incognitoInteraction = remember { MutableInteractionSource() }
 
     Row(
         modifier = Modifier
@@ -525,12 +605,22 @@ internal fun AssistantHeaderBar(
         Box(
             modifier = Modifier
                 .size(48.dp)
-                .clip(CircleShape)
-                .clickable(role = Role.Button, onClick = onOpenDrawer)
+                .assistantPressScale(menuInteraction, pressedScale = 0.88f)
+                .then(
+                    if (AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(CircleShape)
+                    else Modifier.ailaMorphClip(menuInteraction, pressedPercent = 28)
+                )
+                .assistantPressTint(menuInteraction, palette.pillBg)
+                .clickable(
+                    interactionSource = menuInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onOpenDrawer
+                )
                 .semantics { contentDescription = "Apri menu chat" },
             contentAlignment = Alignment.Center
         ) {
-            AssistantMenuGlyph(color = palette.ink)
+            AssistantMenuGlyph(color = palette.ink, openProgress = drawerOpenProgress)
         }
 
         Spacer(Modifier.width(4.dp))
@@ -543,9 +633,16 @@ internal fun AssistantHeaderBar(
                         scaleX = pickerPillScale
                         scaleY = pickerPillScale
                     }
+                    .assistantPressScale(pickerInteraction, pressedScale = 0.96f)
                     .clip(RoundedCornerShape(100.dp))
                     .background(pickerPillBg)
-                    .clickable(role = Role.Button, onClick = onToggleModelPicker)
+                    .assistantPressTint(pickerInteraction, palette.pillBg)
+                    .clickable(
+                        interactionSource = pickerInteraction,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onToggleModelPicker
+                    )
                     .padding(horizontal = 12.dp)
                     .semantics { contentDescription = "Seleziona modello e ragionamento" },
                 verticalAlignment = Alignment.CenterVertically,
@@ -587,8 +684,18 @@ internal fun AssistantHeaderBar(
                     Box(
                         modifier = Modifier
                             .size(48.dp)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button, onClick = onNewChat)
+                            .assistantPressScale(newChatInteraction, pressedScale = 0.88f)
+                            .then(
+                                if (AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(CircleShape)
+                                else Modifier.ailaMorphClip(newChatInteraction, pressedPercent = 28)
+                            )
+                            .assistantPressTint(newChatInteraction, palette.pillBg)
+                            .clickable(
+                                interactionSource = newChatInteraction,
+                                indication = null,
+                                role = Role.Button,
+                                onClick = onNewChat
+                            )
                             .semantics { contentDescription = "Nuova chat" },
                         contentAlignment = Alignment.Center
                     ) {
@@ -597,8 +704,18 @@ internal fun AssistantHeaderBar(
                     Box(
                         modifier = Modifier
                             .size(48.dp)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button, onClick = { overflowOpen = true })
+                            .assistantPressScale(overflowInteraction, pressedScale = 0.88f)
+                            .then(
+                                if (AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(CircleShape)
+                                else Modifier.ailaMorphClip(overflowInteraction, pressedPercent = 28)
+                            )
+                            .assistantPressTint(overflowInteraction, palette.pillBg)
+                            .clickable(
+                                interactionSource = overflowInteraction,
+                                indication = null,
+                                role = Role.Button,
+                                onClick = { overflowOpen = true }
+                            )
                             .semantics { contentDescription = "Altre opzioni chat" },
                         contentAlignment = Alignment.Center
                     ) {
@@ -609,9 +726,19 @@ internal fun AssistantHeaderBar(
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(CircleShape)
-                        .background(if (isIncognito) palette.accent else Color.Transparent)
-                        .clickable(role = Role.Button, onClick = onToggleIncognito)
+                        .assistantPressScale(incognitoInteraction, pressedScale = 0.88f)
+                        .then(
+                            if (AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(CircleShape)
+                            else Modifier.ailaMorphClip(incognitoInteraction, pressedPercent = 28)
+                        )
+                        .background(incognitoBg)
+                        .assistantPressTint(incognitoInteraction, palette.pillBg)
+                        .clickable(
+                            interactionSource = incognitoInteraction,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = onToggleIncognito
+                        )
                         .semantics {
                             contentDescription = if (isIncognito) "Esci dalla chat in incognito" else "Chat in incognito"
                         },
@@ -1127,6 +1254,18 @@ internal fun AssistantLeftDrawer(
     }
     val visibleRecents = if (showAllRecents) recents else recents.take(12)
 
+    val searchInteraction = remember { MutableInteractionSource() }
+    val closeInteraction = remember { MutableInteractionSource() }
+    val newChatInteraction = remember { MutableInteractionSource() }
+    val pinnedHeaderInteraction = remember { MutableInteractionSource() }
+    val showMoreInteraction = remember { MutableInteractionSource() }
+    val settingsInteraction = remember { MutableInteractionSource() }
+    val pinnedChevronRotation by animateFloatAsState(
+        targetValue = if (pinnedExpanded) 180f else 0f,
+        animationSpec = ailaExpressiveBounceSpring(damping = 0.62f, stiffness = 460f),
+        label = "pinnedChevronRotation"
+    )
+
     Column(
         modifier = Modifier
             .width(drawerWidth)
@@ -1162,8 +1301,18 @@ internal fun AssistantLeftDrawer(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onOpenSearch)
+                    .assistantPressScale(searchInteraction, pressedScale = 0.88f)
+                    .then(
+                        if (AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(CircleShape)
+                        else Modifier.ailaMorphClip(searchInteraction, pressedPercent = 28)
+                    )
+                    .assistantPressTint(searchInteraction, palette.pillBg)
+                    .clickable(
+                        interactionSource = searchInteraction,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onOpenSearch
+                    )
                     .semantics { contentDescription = "Cerca nelle conversazioni" },
                 contentAlignment = Alignment.Center
             ) {
@@ -1172,8 +1321,18 @@ internal fun AssistantLeftDrawer(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onCloseDrawer)
+                    .assistantPressScale(closeInteraction, pressedScale = 0.88f)
+                    .then(
+                        if (AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(CircleShape)
+                        else Modifier.ailaMorphClip(closeInteraction, pressedPercent = 28)
+                    )
+                    .assistantPressTint(closeInteraction, palette.pillBg)
+                    .clickable(
+                        interactionSource = closeInteraction,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onCloseDrawer
+                    )
                     .semantics { contentDescription = "Chiudi menu laterale" },
                 contentAlignment = Alignment.Center
             ) {
@@ -1188,9 +1347,19 @@ internal fun AssistantLeftDrawer(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp)
-                .clip(RoundedCornerShape(100.dp))
+                .assistantPressScale(newChatInteraction, pressedScale = 0.96f)
+                .then(
+                    if (AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(RoundedCornerShape(100.dp))
+                    else Modifier.ailaMorphClip(newChatInteraction, pressedPercent = 30)
+                )
                 .background(palette.activeRowBg)
-                .clickable(role = Role.Button, onClick = onNewChat)
+                .assistantPressTint(newChatInteraction, palette.accent.copy(alpha = 0.14f))
+                .clickable(
+                    interactionSource = newChatInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onNewChat
+                )
                 .padding(horizontal = 18.dp)
                 .semantics { contentDescription = "Nuova chat dal menu" },
             verticalAlignment = Alignment.CenterVertically,
@@ -1216,8 +1385,14 @@ internal fun AssistantLeftDrawer(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem()
+                            .assistantPressScale(pinnedHeaderInteraction, pressedScale = 0.97f)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { pinnedExpanded = !pinnedExpanded }
+                            .assistantPressTint(pinnedHeaderInteraction, palette.pillBg)
+                            .clickable(
+                                interactionSource = pinnedHeaderInteraction,
+                                indication = null
+                            ) { pinnedExpanded = !pinnedExpanded }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1227,19 +1402,35 @@ internal fun AssistantLeftDrawer(
                             color = palette.inkMuted,
                             modifier = Modifier.weight(1f)
                         )
-                        AssistantChevronGlyph(color = palette.inkMuted, pointUp = pinnedExpanded)
+                        Box(modifier = Modifier.graphicsLayer { rotationZ = pinnedChevronRotation }) {
+                            AssistantChevronGlyph(color = palette.inkMuted, pointUp = false)
+                        }
                     }
                 }
-                if (pinnedExpanded) {
-                    items(pinned, key = { "pin-${it.id}" }) { conv ->
-                        AssistantDrawerConversationRow(
-                            conversation = conv,
-                            active = conv.id == activeConversationId,
-                            showLeadingPin = true,
-                            palette = palette,
-                            onClick = { onSelectConversation(conv) },
-                            onTogglePin = { onTogglePin(conv.id) }
-                        )
+                item(key = "pinned-section") {
+                    AnimatedVisibility(
+                        visible = pinnedExpanded,
+                        enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick))
+                            else expandVertically(ailaExpressiveBounceSpring(damping = 0.84f, stiffness = 420f)) +
+                                fadeIn(ailaFadeSpec(AilaDuration.Quick)),
+                        exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                            else shrinkVertically(ailaMoveSpec(AilaDuration.Quick)) +
+                                fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            pinned.forEach { conv ->
+                                androidx.compose.runtime.key("pin-${conv.id}") {
+                                    AssistantDrawerConversationRow(
+                                        conversation = conv,
+                                        active = conv.id == activeConversationId,
+                                        showLeadingPin = true,
+                                        palette = palette,
+                                        onClick = { onSelectConversation(conv) },
+                                        onTogglePin = { onTogglePin(conv.id) }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 item(key = "spacer-pinned") { Spacer(Modifier.height(10.dp)) }
@@ -1270,6 +1461,7 @@ internal fun AssistantLeftDrawer(
                         active = conv.id == activeConversationId,
                         showLeadingPin = false,
                         palette = palette,
+                        modifier = Modifier.animateItem(),
                         onClick = { onSelectConversation(conv) },
                         onTogglePin = { onTogglePin(conv.id) }
                     )
@@ -1282,8 +1474,14 @@ internal fun AssistantLeftDrawer(
                             color = palette.accent,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .animateItem()
+                                .assistantPressScale(showMoreInteraction, pressedScale = 0.97f)
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable { showAllRecents = true }
+                                .assistantPressTint(showMoreInteraction, palette.pillBg)
+                                .clickable(
+                                    interactionSource = showMoreInteraction,
+                                    indication = null
+                                ) { showAllRecents = true }
                                 .padding(horizontal = 12.dp, vertical = 12.dp)
                         )
                     }
@@ -1297,8 +1495,15 @@ internal fun AssistantLeftDrawer(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 10.dp, bottom = 12.dp)
+                .assistantPressScale(settingsInteraction, pressedScale = 0.97f)
                 .clip(RoundedCornerShape(16.dp))
-                .clickable(role = Role.Button, onClick = onOpenAiSettings)
+                .assistantPressTint(settingsInteraction, palette.pillBg)
+                .clickable(
+                    interactionSource = settingsInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onOpenAiSettings
+                )
                 .padding(horizontal = 6.dp, vertical = 6.dp)
                 .semantics { contentDescription = "Impostazioni AI" },
             verticalAlignment = Alignment.CenterVertically,
@@ -1350,16 +1555,40 @@ private fun AssistantDrawerConversationRow(
     active: Boolean,
     showLeadingPin: Boolean,
     palette: AssistantSurfacePalette,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onTogglePin: () -> Unit
 ) {
+    val rowInteraction = remember { MutableInteractionSource() }
+    val pinInteraction = remember { MutableInteractionSource() }
+    val rowBg by animateColorAsState(
+        targetValue = if (active) palette.activeRowBg else Color.Transparent,
+        animationSpec = tween(if (AppTheme.reduceMotion) 60 else 180),
+        label = "drawerRowBg"
+    )
+    val rowInk by animateColorAsState(
+        targetValue = if (active) palette.activeRowInk else palette.ink,
+        animationSpec = tween(if (AppTheme.reduceMotion) 60 else 180),
+        label = "drawerRowInk"
+    )
+    val pinInk by animateColorAsState(
+        targetValue = if (active) palette.activeRowInk else palette.accent,
+        animationSpec = tween(if (AppTheme.reduceMotion) 60 else 180),
+        label = "drawerPinInk"
+    )
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .assistantPressScale(rowInteraction, pressedScale = 0.97f)
             .clip(RoundedCornerShape(100.dp))
-            .background(if (active) palette.activeRowBg else Color.Transparent)
-            .clickable(onClick = onClick)
+            .background(rowBg)
+            .assistantPressTint(rowInteraction, palette.pillBg)
+            .clickable(
+                interactionSource = rowInteraction,
+                indication = null,
+                onClick = onClick
+            )
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1368,14 +1597,24 @@ private fun AssistantDrawerConversationRow(
             Box(
                 modifier = Modifier
                     .size(34.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onTogglePin)
+                    .assistantPressScale(pinInteraction, pressedScale = 0.84f)
+                    .then(
+                        if (AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(CircleShape)
+                        else Modifier.ailaMorphClip(pinInteraction, pressedPercent = 28)
+                    )
+                    .assistantPressTint(pinInteraction, palette.pillBg)
+                    .clickable(
+                        interactionSource = pinInteraction,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onTogglePin
+                    )
                     .semantics { contentDescription = "Rimuovi dai fissati" },
                 contentAlignment = Alignment.Center
             ) {
                 AssistantPinGlyph(
                     Modifier.size(15.dp),
-                    color = if (active) palette.activeRowInk else palette.accent,
+                    color = pinInk,
                     filled = true
                 )
             }
@@ -1387,7 +1626,7 @@ private fun AssistantDrawerConversationRow(
                 lineHeight = 19.sp,
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
             ),
-            color = if (active) palette.activeRowInk else palette.ink,
+            color = rowInk,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -1396,8 +1635,18 @@ private fun AssistantDrawerConversationRow(
             Box(
                 modifier = Modifier
                     .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onTogglePin)
+                    .assistantPressScale(pinInteraction, pressedScale = 0.84f)
+                    .then(
+                        if (AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(CircleShape)
+                        else Modifier.ailaMorphClip(pinInteraction, pressedPercent = 28)
+                    )
+                    .assistantPressTint(pinInteraction, palette.pillBg)
+                    .clickable(
+                        interactionSource = pinInteraction,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onTogglePin
+                    )
                     .semantics { contentDescription = "Fissa" },
                 contentAlignment = Alignment.Center
             ) {
@@ -1439,6 +1688,9 @@ internal fun AssistantSearchOverlay(
             }
     }
 
+    val backInteraction = remember { MutableInteractionSource() }
+    val clearInteraction = remember { MutableInteractionSource() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1455,10 +1707,20 @@ internal fun AssistantSearchOverlay(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(CircleShape)
+                    .assistantPressScale(backInteraction, pressedScale = 0.88f)
+                    .then(
+                        if (AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(CircleShape)
+                        else Modifier.ailaMorphClip(backInteraction, pressedPercent = 28)
+                    )
                     .background(palette.elevatedBg)
                     .border(1.dp, palette.hairline, CircleShape)
-                    .clickable(role = Role.Button, onClick = onClose)
+                    .assistantPressTint(backInteraction, palette.pillBg)
+                    .clickable(
+                        interactionSource = backInteraction,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onClose
+                    )
                     .semantics { contentDescription = "Chiudi ricerca chat" },
                 contentAlignment = Alignment.Center
             ) {
@@ -1501,12 +1763,28 @@ internal fun AssistantSearchOverlay(
                             .semantics { contentDescription = "Campo ricerca chat" }
                     )
                 }
-                if (query.isNotEmpty()) {
+                AnimatedVisibility(
+                    visible = query.isNotEmpty(),
+                    enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick))
+                        else scaleIn(ailaExpressiveBounceSpring(damping = 0.62f, stiffness = 500f)) + fadeIn(ailaFadeSpec(AilaDuration.Quick)),
+                    exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                        else scaleOut(ailaMoveSpec(AilaDuration.Quick)) + fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                ) {
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button, onClick = { query = "" })
+                            .assistantPressScale(clearInteraction, pressedScale = 0.86f)
+                            .then(
+                                if (AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(CircleShape)
+                                else Modifier.ailaMorphClip(clearInteraction, pressedPercent = 28)
+                            )
+                            .assistantPressTint(clearInteraction, palette.pillBg)
+                            .clickable(
+                                interactionSource = clearInteraction,
+                                indication = null,
+                                role = Role.Button,
+                                onClick = { query = "" }
+                            )
                             .semantics { contentDescription = "Svuota ricerca" },
                         contentAlignment = Alignment.Center
                     ) {
@@ -1532,6 +1810,7 @@ internal fun AssistantSearchOverlay(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(filtered, key = { it.id }) { conv ->
+                    val rowInteraction = remember { MutableInteractionSource() }
                     val title = conversationDisplayTitle(conv)
                     val matchingSnippet = remember(conv, trimmed) {
                         if (trimmed.isEmpty() || title.contains(trimmed, ignoreCase = true)) null
@@ -1541,10 +1820,16 @@ internal fun AssistantSearchOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem()
+                            .assistantPressScale(rowInteraction, pressedScale = 0.97f)
                             .clip(RoundedCornerShape(18.dp))
                             .background(palette.elevatedBg)
                             .border(1.dp, palette.hairline, RoundedCornerShape(18.dp))
-                            .clickable { onSelectConversation(conv) }
+                            .assistantPressTint(rowInteraction, palette.pillBg)
+                            .clickable(
+                                interactionSource = rowInteraction,
+                                indication = null
+                            ) { onSelectConversation(conv) }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
