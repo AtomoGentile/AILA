@@ -840,7 +840,7 @@ describe('storico delle mappe pubblicate', () => {
     const rotation = '/api/seat-map/rotation';
     const policy = { rowCycleMaps: 3, companionWaitMaps: 7 };
     expect((await call('GET', history, undefined, student)).json)
-      .toEqual({ history: [], rotation: { rowCycleMaps: null, companionWaitMaps: 4 }, publishedCount: 0, rotationRevision: 0 });
+      .toEqual({ history: [], rotation: { rowCycleMaps: null, companionWaitMaps: 4 }, publishedCount: 0, rotationRevision: 0, rowResets: [] });
     expect((await call('PUT', rotation, policy, student)).status).toBe(403);
     expect((await call('PUT', rotation, { ...policy, rowCycleMaps: 0 }, rep)).status).toBe(400);
     expect((await call('PUT', rotation, { ...policy, companionWaitMaps: 31 }, rep)).status).toBe(400);
@@ -850,7 +850,7 @@ describe('storico delle mappe pubblicate', () => {
     }
     await env.DB.prepare("UPDATE seat_map_history SET published_at = datetime('now', '-13 months')").run();
     const snapshot = (await call('GET', history, undefined, student)).json;
-    expect(snapshot).toMatchObject({ rotation: policy, publishedCount: 32 });
+    expect(snapshot).toMatchObject({ rotation: policy, publishedCount: 32, rowResets: [] });
     expect(snapshot.history).toHaveLength(30);
     const publication = { layout: [], rotationRevision: snapshot.rotationRevision };
     const concurrent = await Promise.all([
@@ -861,6 +861,71 @@ describe('storico delle mappe pubblicate', () => {
     await call('DELETE', '/api/seat-map/history/' + snapshot.history[0].id, undefined, rep);
     expect((await call('GET', history, undefined, student)).json.publishedCount).toBe(32);
     expect((await call('PUT', rotation, { rowCycleMaps: null, companionWaitMaps: 0 }, rep)).status).toBe(200);
+  });
+
+  it('reset manuale rotazione: richiede guardia nominata, quorum completo, non cancella lo storico e incrementa seat_rotation_revision', async () => {
+    const { rep, student, id: studentId } = await setup();
+    const rep2Reg = await register('rep2', { representativeCode: await repCode() });
+    expect(rep2Reg.status).toBe(201);
+    const rep2 = rep2Reg.json.token;
+    const guardReg = await register('guardia', { classCode: await classCodeOf(rep) });
+    expect(guardReg.status).toBe(201);
+    const guard = guardReg.json.token;
+    const guardId = guardReg.json.user.id;
+    const classRow = await env.DB.prepare('SELECT class_id FROM users WHERE id = ?').bind(studentId).first<{ class_id: string }>();
+    const classId = classRow!.class_id;
+
+    // Pubblica una mappa nello storico
+    const mapId = (await call('POST', '/api/seat-map/publish', {
+      layout: [{ row: 0, column: 0, studentAId: studentId, studentBId: guardId, seats: 2 }],
+    }, rep)).json.id;
+    const beforeSnapshot = (await call('GET', '/api/seat-map/history?rotation=true', undefined, rep)).json;
+    const revBefore = beforeSnapshot.rotationRevision;
+
+    // Senza guardia di sicurezza nominata -> errore chiaro 409
+    const noGuardRes = await call('POST', '/api/seat-map/rotation-resets/requests', { studentIds: [studentId], reason: 'Cambio fila' }, rep);
+    expect(noGuardRes.status).toBe(409);
+    expect(noGuardRes.json.error).toContain('Guardia di Sicurezza');
+
+    // Nomina la guardia di sicurezza
+    await env.DB.prepare('UPDATE classes SET security_guard_id = ? WHERE id = ?').bind(guardId, classId).run();
+
+    // Uno studente normale non può creare richieste
+    expect((await call('POST', '/api/seat-map/rotation-resets/requests', { studentIds: [studentId] }, student)).status).toBe(403);
+
+    // Il rappresentante 1 apre la richiesta (1/2 rep, 0/1 guard)
+    const createRes = await call('POST', '/api/seat-map/rotation-resets/requests', { studentIds: [studentId], reason: 'Blocco fila' }, rep);
+    expect(createRes.status).toBe(201);
+    const reqId = createRes.json.id;
+
+    // Approvazione mancante: nessun marcatore salvato e revisione invariata
+    const pendingSnapshot1 = (await call('GET', '/api/seat-map/history?rotation=true', undefined, rep)).json;
+    expect(pendingSnapshot1.rowResets).toEqual([]);
+    expect(pendingSnapshot1.rotationRevision).toBe(revBefore);
+
+    // Firma del secondo rappresentante (2/2 rep, 0/1 guard): ancora NON eseguita
+    const approveRep2 = await call('POST', `/api/seat-map/rotation-resets/requests/${reqId}/approve`, {}, rep2);
+    expect(approveRep2.status).toBe(200);
+    expect(approveRep2.json.executed).toBe(false);
+    const pendingSnapshot2 = (await call('GET', '/api/seat-map/history?rotation=true', undefined, rep)).json;
+    expect(pendingSnapshot2.rowResets).toEqual([]);
+    expect(pendingSnapshot2.rotationRevision).toBe(revBefore);
+
+    // Firma della Guardia di Sicurezza (2/2 rep, 1/1 guard): quorum raggiunto!
+    const approveGuard = await call('POST', `/api/seat-map/rotation-resets/requests/${reqId}/approve`, {}, guard);
+    expect(approveGuard.status).toBe(200);
+    expect(approveGuard.json.executed).toBe(true);
+
+    // Ora il marcatore è presente, la revisione è incrementata e lo storico NON è stato cancellato
+    const afterSnapshot = (await call('GET', '/api/seat-map/history?rotation=true', undefined, rep)).json;
+    expect(afterSnapshot.history).toHaveLength(1);
+    expect(afterSnapshot.history[0].id).toBe(mapId);
+    expect(afterSnapshot.rotationRevision).toBe(revBefore + 1);
+    expect(afterSnapshot.rowResets).toHaveLength(1);
+    expect(afterSnapshot.rowResets[0]).toMatchObject({
+      studentId,
+      lastMapId: mapId,
+    });
   });
 
   it('elimina una sola mappa e ricompatta gli indici senza toccare le date o le altre pubblicazioni', async () => {

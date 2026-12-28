@@ -1304,8 +1304,10 @@ fun MainAppShell(
     var seatMapOptimizerSocialMap by remember { mutableStateOf<Map<Pair<String, String>, SocialPreferenceScore>>(emptyMap()) }
     var seatMapOptimizerHistory by remember { mutableStateOf<List<SeatMapHistoryRecord>>(emptyList()) }
     var seatMapOptimizerRotation by remember { mutableStateOf(SeatMapRotationPolicy()) }
+    var seatMapOptimizerRowResets by remember { mutableStateOf<List<circolareplus.algorithms.SeatRowRotationReset>>(emptyList()) }
     var seatMapOptimizerWeights by remember { mutableStateOf(OptimizerWeights()) }
     var seatMapOptimizerIsSmallClass by remember { mutableStateOf(false) }
+    var isInSeatMapSimulation by remember { mutableStateOf(false) }
     // Compagni veri + fantocci, per l'ottimizzatore e per la generazione: un fantoccio occupa un
     // posto come tutti. La votazione delle preferenze invece riceve solo `classmates`: un
     // fantoccio non vota e non può essere votato.
@@ -1333,6 +1335,7 @@ fun MainAppShell(
         seatMapOptimizerSocialMap = draft.socialPreferences
         seatMapOptimizerHistory = draft.history
         seatMapOptimizerRotation = draft.rotation
+        seatMapOptimizerRowResets = draft.rowResets
         seatMapOptimizerWeights = draft.weights
         seatMapOptimizerIsSmallClass = draft.isSmallClass
     }
@@ -2996,6 +2999,7 @@ fun MainAppShell(
         isInNotificationsScreen -> ShellRoute.NOTIFICATIONS
         isInBureaucracy -> ShellRoute.BUREAUCRACY
         isInGitaScreen -> ShellRoute.GITA
+        isInSeatMapSimulation && isRepresentative -> ShellRoute.SEATMAP_SIMULATION
         proposalOptions.isNotEmpty() && editingSeatMapProposal == null -> ShellRoute.SEATMAP_PROPOSALS
         editingSeatMapProposal != null -> ShellRoute.SEATMAP_EDITOR
         else -> ShellRoute.TABS
@@ -4023,6 +4027,27 @@ fun MainAppShell(
                                                 },
                                                 loadRotationPolicy = { AppContainer.seatMapRepository.getOptimizerInput().rotation },
                                                 onSaveRotationPolicy = { AppContainer.seatMapRepository.saveRotationPolicy(it) },
+                                                loadRotationResetRequests = { AppContainer.seatMapRepository.listRotationResetRequests() },
+                                                onRequestRotationReset = if (isRepresentative) {
+                                                    { studentIds, reason ->
+                                                        AppContainer.seatMapRepository.requestRotationReset(studentIds, reason)
+                                                    }
+                                                } else null,
+                                                onApproveRotationReset = { requestId ->
+                                                    val executed = AppContainer.seatMapRepository.approveRotationReset(requestId)
+                                                    if (executed) {
+                                                        updateSeatMapDraft(null)
+                                                        proposalOptions = emptyList()
+                                                        generatedSeatMapProposals = emptyList()
+                                                    }
+                                                    executed
+                                                },
+                                                onRejectRotationReset = { requestId ->
+                                                    AppContainer.seatMapRepository.rejectRotationReset(requestId)
+                                                },
+                                                onOpenSimulation = if (isRepresentative) {
+                                                    { isInSeatMapSimulation = true }
+                                                } else null,
                                                 onGenerateProposals = { weights, seatsPerDesk, rowSeats, customDeskSlots ->
                                                     coroutineScope.launch {
                                                         if (isGeneratingProposals || generatedSeatMapProposals.isNotEmpty()) return@launch
@@ -4043,8 +4068,8 @@ fun MainAppShell(
                                                             try {
                                                                 // Una bozza conserva gli input di calcolo, mai un'autorità
                                                                 // sullo storico: un altro rappresentante può aver pubblicato.
-                                                                val (publishedHistory, policy) = AppContainer.seatMapRepository.getOptimizerInput()
-                                                                if (draft.history == publishedHistory && draft.rotation == policy) {
+                                                                val (publishedHistory, policy, _, publishedResets) = AppContainer.seatMapRepository.getOptimizerInput()
+                                                                if (draft.history == publishedHistory && draft.rotation == policy && draft.rowResets == publishedResets) {
                                                                     restoreSeatMapDraft(draft)
                                                                     generatedSeatMapProposals = draft.proposals
                                                                     return@launch
@@ -4090,7 +4115,7 @@ fun MainAppShell(
                                                                 val historyDeferred = async { AppContainer.seatMapRepository.getOptimizerInput() }
                                                                 Triple(ratingsDeferred.await(), matrixDeferred.await(), historyDeferred.await())
                                                             }
-                                                            val (history, rotation) = optimizerInput
+                                                            val (history, rotation, _, rowResets) = optimizerInput
                                                             val disciplinePairs = disciplinePairsDeferred.await()
                                                             val ratingsMap = ratings.associate { rating ->
                                                                 rating.studentId to circolareplus.domain.model.RepresentativeRating(
@@ -4117,6 +4142,7 @@ fun MainAppShell(
                                                             seatMapOptimizerSocialMap = socialMap
                                                             seatMapOptimizerHistory = history
                                                             seatMapOptimizerRotation = rotation
+                                                            seatMapOptimizerRowResets = rowResets
                                                             seatMapOptimizerWeights = weights
                                                             seatMapOptimizerIsSmallClass = seatMapGenerationStudents.size < 22
                                                             val computed = withContext(Dispatchers.Default) {
@@ -4127,6 +4153,7 @@ fun MainAppShell(
                                                                     socialPreferences = socialMap,
                                                                     history = history,
                                                                     rotation = rotation,
+                                                                    rowResets = rowResets,
                                                                     weights = weights,
                                                                     seatsPerDesk = seatsPerDesk,
                                                                     disciplinePairs = disciplinePairs,
@@ -4149,7 +4176,7 @@ fun MainAppShell(
                                                             // le proposte restano quelle di sempre (in memoria, volatile).
                                                             val retained = draft?.proposals.orEmpty().filter { proposal ->
                                                                 proposal.id in draft?.retainedProposalIds.orEmpty() &&
-                                                                    SeatMapOptimizer.rowRotationViolations(proposal.assignments, profiles, history, rotation).isEmpty() &&
+                                                                    SeatMapOptimizer.rowRotationViolations(proposal.assignments, profiles, history, rotation, rowResets).isEmpty() &&
                                                                     SeatMapOptimizer.recentCompanionViolations(proposal.assignments, history, rotation.companionWaitMaps).isEmpty()
                                                             }
                                                             val draftData = circolareplus.data.local.SeatMapProposalsDraft(
@@ -4164,6 +4191,7 @@ fun MainAppShell(
                                                                 socialPreferences = socialMap,
                                                                 history = history,
                                                                 rotation = rotation,
+                                                                rowResets = rowResets,
                                                                 weights = weights,
                                                                 isSmallClass = seatMapOptimizerIsSmallClass
                                                             )
@@ -5719,6 +5747,68 @@ fun MainAppShell(
                         )
                     }
                 }
+                ShellRoute.SEATMAP_SIMULATION -> {
+                    circolareplus.platform.PlatformBackHandler(enabled = route == shellRoute) {
+                        isInSeatMapSimulation = false
+                    }
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        ScreenBackBar(
+                            title = "Simulazione rotazione",
+                            onBackClick = { isInSeatMapSimulation = false }
+                        )
+                        circolareplus.ui.screens.SeatMapSimulationScreen(
+                            loadSnapshot = {
+                                val disciplinePairsDeferred = coroutineScope.async {
+                                    try {
+                                        AppContainer.ratingsRepository.listDisciplinePairs()
+                                            .map { it.studentA to it.studentB }
+                                            .toSet()
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        emptySet()
+                                    }
+                                }
+                                val (ratings, matrix, optimizerInput) = coroutineScope {
+                                    val ratingsDeferred = async { AppContainer.ratingsRepository.listRatings() }
+                                    val matrixDeferred = async { AppContainer.preferencesRepository.matrixForAlgorithm().matrix }
+                                    val historyDeferred = async { AppContainer.seatMapRepository.getOptimizerInput() }
+                                    Triple(ratingsDeferred.await(), matrixDeferred.await(), historyDeferred.await())
+                                }
+                                val ratingsMap = ratings.associate { rating ->
+                                    rating.studentId to circolareplus.domain.model.RepresentativeRating(
+                                        studentId = rating.studentId,
+                                        didactic = rating.didactic ?: 3,
+                                        behavior = rating.behavior ?: 3
+                                    )
+                                }
+                                val profiles = ratings.associate { rating ->
+                                    rating.studentId to StudentProfile(
+                                        userId = rating.studentId,
+                                        heightCm = (rating.heightCm ?: 175).let { h -> (h / 5) * 5 }.coerceIn(140, 210),
+                                        priorityPass = rating.priorityPass
+                                    )
+                                }
+                                val socialMap = matrix.associate { entry ->
+                                    (entry.from to entry.to) to SocialPreferenceScore.fromValue(entry.score)
+                                }
+                                circolareplus.ui.screens.SeatMapSimulationSnapshot(
+                                    students = seatMapGenerationStudents.toList(),
+                                    profiles = profiles,
+                                    ratings = ratingsMap,
+                                    socialPreferences = socialMap,
+                                    disciplinePairs = disciplinePairsDeferred.await(),
+                                    history = optimizerInput.history,
+                                    rowResets = optimizerInput.rowResets,
+                                    rotation = optimizerInput.rotation,
+                                    weights = seatMapOptimizerWeights,
+                                    currentAssignments = seatMapAssignments.toList()
+                                )
+                            },
+                            onBack = { isInSeatMapSimulation = false }
+                        )
+                    }
+                }
                 ShellRoute.SEATMAP_PROPOSALS -> {
                     // Le tre proposte restano tutte disponibili finche' non se ne sceglie una:
                     // l'anteprima con l'occhio non ne scarta nessuna. Il back le abbandona.
@@ -5752,10 +5842,10 @@ fun MainAppShell(
                                         try {
                                             val students = seatMapGenerationStudents.toList()
                                             val expectedIds = students.map { it.id }.toSet()
-                                            val (latestHistory, rotation) = AppContainer.seatMapRepository.getOptimizerInput()
+                                            val (latestHistory, rotation, _, latestRowResets) = AppContainer.seatMapRepository.getOptimizerInput()
                                             val retained = draft.proposals.filter { proposal ->
                                                 proposal.id in draft.retainedProposalIds &&
-                                                    SeatMapOptimizer.rowRotationViolations(proposal.assignments, draft.profiles, latestHistory, rotation).isEmpty() &&
+                                                    SeatMapOptimizer.rowRotationViolations(proposal.assignments, draft.profiles, latestHistory, rotation, latestRowResets).isEmpty() &&
                                                     SeatMapOptimizer.recentCompanionViolations(proposal.assignments, latestHistory, rotation.companionWaitMaps).isEmpty()
                                             }
                                             val retainedIds = retained.mapTo(mutableSetOf()) { it.id }
@@ -5771,7 +5861,7 @@ fun MainAppShell(
                                                 AppContainer.seatMapRepository.generateThreeProposals(
                                                     students = students, profiles = draft.profiles,
                                                     ratings = draft.ratings, socialPreferences = draft.socialPreferences,
-                                                    history = latestHistory, rotation = rotation, weights = draft.weights,
+                                                    history = latestHistory, rotation = rotation, rowResets = latestRowResets, weights = draft.weights,
                                                     seatsPerDesk = draft.seatsPerDesk,
                                                     disciplinePairs = draft.disciplinePairs, customDeskSlots = slots,
                                                     previousProposals = draft.proposals,
@@ -5792,7 +5882,7 @@ fun MainAppShell(
                                             val ranking = circolareplus.algorithms.SeatMapRanking
                                             val oldBest = draft.proposals.minWithOrNull(ranking.bestFirst)
                                             val newBest = generated.minWithOrNull(ranking.bestFirst)
-                                            seatMapSearchSummary = if (oldBest != null && newBest != null && latestHistory == draft.history && rotation == draft.rotation) {
+                                            seatMapSearchSummary = if (oldBest != null && newBest != null && latestHistory == draft.history && rotation == draft.rotation && latestRowResets == draft.rowResets) {
                                                 when {
                                                     newBest.totalScore > oldBest.totalScore -> "Punteggio migliore: ${newBest.totalScore.toInt()} (+${(newBest.totalScore - oldBest.totalScore).toInt()})"
                                                     ranking.compare(newBest, oldBest) > 0 -> {
@@ -5814,7 +5904,8 @@ fun MainAppShell(
                                             proposalOptions = combined
                                             seatMapOptimizerHistory = latestHistory
                                             seatMapOptimizerRotation = rotation
-                                            updateSeatMapDraft(draft.copy(proposals = combined, retainedProposalIds = retainedIds, history = latestHistory, rotation = rotation))
+                                            seatMapOptimizerRowResets = latestRowResets
+                                            updateSeatMapDraft(draft.copy(proposals = combined, retainedProposalIds = retainedIds, history = latestHistory, rotation = rotation, rowResets = latestRowResets))
                                         } catch (e: Exception) {
                                             seatMapActionError = "Impossibile rigenerare: ${e.message}"
                                         } finally {
@@ -5843,6 +5934,7 @@ fun MainAppShell(
                                 seatMapOptimizerDisciplinePairs = emptySet()
                                 seatMapOptimizerSocialMap = emptyMap()
                                 seatMapOptimizerHistory = emptyList()
+                                seatMapOptimizerRowResets = emptyList()
                                 seatMapOptimizerWeights = OptimizerWeights()
                                 seatMapOptimizerIsSmallClass = false
                             },
@@ -5905,9 +5997,10 @@ fun MainAppShell(
                     LaunchedEffect(editingChosenProposalId, route == shellRoute) {
                         if (route != shellRoute) return@LaunchedEffect
                         try {
-                            val (history, rotation) = AppContainer.seatMapRepository.getOptimizerInput()
+                            val (history, rotation, _, rowResets) = AppContainer.seatMapRepository.getOptimizerInput()
                             seatMapOptimizerHistory = history
                             seatMapOptimizerRotation = rotation
+                            seatMapOptimizerRowResets = rowResets
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -5922,6 +6015,7 @@ fun MainAppShell(
                         seatMapOptimizerHistory,
                         seatMapOptimizerWeights,
                         seatMapOptimizerRotation,
+                        seatMapOptimizerRowResets,
                         seatMapOptimizerIsSmallClass,
                         seatMapOptimizerDisciplinePairs
                     ) {
@@ -5932,7 +6026,8 @@ fun MainAppShell(
                             socialPreferences = seatMapOptimizerSocialMap,
                             history = SeatMapOptimizer.rotationScoringHistory(
                                 seatMapOptimizerHistory, seatMapOptimizerProfiles,
-                                currentAssignments.filter { it.seats > 0 }.map { it.row }.distinct().size, seatMapOptimizerRotation
+                                currentAssignments.filter { it.seats > 0 }.mapTo(mutableSetOf()) { it.row },
+                                seatMapOptimizerRotation, seatMapOptimizerRowResets
                             ),
                             weights = seatMapOptimizerWeights,
                             isSmallClass = seatMapOptimizerIsSmallClass,
@@ -5947,9 +6042,9 @@ fun MainAppShell(
                             seatMapDummies.associateBy { it.id }.mapValues { it.value.asUser() }
                     }
 
-                    val rotationWarning = remember(currentAssignments, seatMapOptimizerProfiles, seatMapOptimizerHistory, seatMapOptimizerRotation) {
+                    val rotationWarning = remember(currentAssignments, seatMapOptimizerProfiles, seatMapOptimizerHistory, seatMapOptimizerRotation, seatMapOptimizerRowResets) {
                         val rowViolations = SeatMapOptimizer.rowRotationViolations(
-                            currentAssignments, seatMapOptimizerProfiles, seatMapOptimizerHistory, seatMapOptimizerRotation
+                            currentAssignments, seatMapOptimizerProfiles, seatMapOptimizerHistory, seatMapOptimizerRotation, seatMapOptimizerRowResets
                         )
                         val pairViolations = SeatMapOptimizer.recentCompanionViolations(
                             currentAssignments, seatMapOptimizerHistory, seatMapOptimizerRotation.companionWaitMaps
@@ -8465,6 +8560,7 @@ private enum class ShellRoute(val depth: Int) {
     NOTIFICATIONS(1),
     GITA(1),
     BUREAUCRACY(1),
+    SEATMAP_SIMULATION(1),
     SEATMAP_PROPOSALS(1),
     SEATMAP_EDITOR(2)
 }

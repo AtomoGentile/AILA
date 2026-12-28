@@ -109,15 +109,38 @@ fun SeatMapScreen(
     generatedProposalsReady: Boolean = false,
     onShowGeneratedProposals: () -> Unit = {},
     loadRotationPolicy: suspend () -> SeatMapRotationPolicy = { SeatMapRotationPolicy() },
-    onSaveRotationPolicy: suspend (SeatMapRotationPolicy) -> SeatMapRotationPolicy = { it }
+    onSaveRotationPolicy: suspend (SeatMapRotationPolicy) -> SeatMapRotationPolicy = { it },
+    loadRotationResetRequests: (suspend () -> List<circolareplus.data.remote.dto.SeatRotationResetRequestDto>)? = null,
+    onRequestRotationReset: (suspend (studentIds: List<String>, reason: String) -> Unit)? = null,
+    onApproveRotationReset: (suspend (requestId: String) -> Boolean)? = null,
+    onRejectRotationReset: (suspend (requestId: String) -> Unit)? = null,
+    onOpenSimulation: (() -> Unit)? = null
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var showHistory by remember { mutableStateOf(false) }
     var showManagement by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var showResetDialog by remember { mutableStateOf(false) }
+    var rotationResetRequests by remember { mutableStateOf<List<circolareplus.data.remote.dto.SeatRotationResetRequestDto>>(emptyList()) }
+    var resetRequestsVersion by remember { mutableStateOf(0) }
     var perspective by remember { mutableStateOf(SeatMapPerspective.STUDENT) }
+    LaunchedEffect(loadRotationResetRequests, resetRequestsVersion, showManagement) {
+        val loader = loadRotationResetRequests ?: return@LaunchedEffect
+        rotationResetRequests = runCatching { loader() }.getOrDefault(emptyList())
+    }
     LaunchedEffect(showManagement, generatedProposalsReady) {
         if (generatedProposalsReady && !showManagement) onShowGeneratedProposals()
+    }
+    if (showResetDialog && onRequestRotationReset != null) {
+        RotationResetRequestDialog(
+            students = studentsMap.values.sortedWith(compareBy({ it.lastName.lowercase() }, { it.firstName.lowercase() })),
+            onSubmit = { ids, reason ->
+                onRequestRotationReset(ids, reason)
+                resetRequestsVersion++
+                showResetDialog = false
+            },
+            onDismiss = { showResetDialog = false }
+        )
     }
     if (showHistory) SeatMapHistoryDialog(
         studentsMap = studentsMap,
@@ -409,7 +432,33 @@ fun SeatMapScreen(
                 }
 
                 Spacer(Modifier.height(AppTheme.Space12))
-                SeatMapRotationSettings(loadRotationPolicy, onSaveRotationPolicy, isGeneratingProposals)
+                SeatMapRotationSettings(
+                    load = loadRotationPolicy,
+                    save = onSaveRotationPolicy,
+                    generating = isGeneratingProposals,
+                    onRequestManualReset = onRequestRotationReset?.let { { showResetDialog = true } },
+                    onOpenSimulation = onOpenSimulation?.let { open ->
+                        {
+                            showManagement = false
+                            open()
+                        }
+                    }
+                )
+                if (rotationResetRequests.isNotEmpty() && onApproveRotationReset != null && onRejectRotationReset != null) {
+                    Spacer(Modifier.height(AppTheme.Space12))
+                    RotationResetRequestsPanel(
+                        requests = rotationResetRequests,
+                        studentsMap = studentsMap,
+                        onApprove = { id ->
+                            onApproveRotationReset(id)
+                            resetRequestsVersion++
+                        },
+                        onReject = { id ->
+                            onRejectRotationReset(id)
+                            resetRequestsVersion++
+                        }
+                    )
+                }
                 Spacer(Modifier.height(AppTheme.Space12))
 
                 // Pesi dell'algoritmo. **C'era un solo slider per tre pesi**: quello del peso
@@ -576,6 +625,21 @@ fun SeatMapScreen(
                         AilaTextButton(onClick = { showManagement = true }) { Text("Gestione") }
                     }
                 }
+            }
+            if (rotationResetRequests.isNotEmpty() && onApproveRotationReset != null && onRejectRotationReset != null) {
+                Spacer(Modifier.height(AppTheme.Space12))
+                RotationResetRequestsPanel(
+                    requests = rotationResetRequests,
+                    studentsMap = studentsMap,
+                    onApprove = { id ->
+                        onApproveRotationReset(id)
+                        resetRequestsVersion++
+                    },
+                    onReject = { id ->
+                        onRejectRotationReset(id)
+                        resetRequestsVersion++
+                    }
+                )
             }
         }
         if (AppTheme.isNothing) {
@@ -1244,7 +1308,9 @@ private fun StepperButton(text: String, description: String, enabled: Boolean, o
 private fun SeatMapRotationSettings(
     load: suspend () -> SeatMapRotationPolicy,
     save: suspend (SeatMapRotationPolicy) -> SeatMapRotationPolicy,
-    generating: Boolean
+    generating: Boolean,
+    onRequestManualReset: (() -> Unit)? = null,
+    onOpenSimulation: (() -> Unit)? = null
 ) {
     var saved by remember { mutableStateOf<SeatMapRotationPolicy?>(null) }
     var rows by remember { mutableStateOf("") }
@@ -1281,7 +1347,7 @@ private fun SeatMapRotationSettings(
                     placeholder = "Automatico", modifier = Modifier.fillMaxWidth(),
                     singleLine = true, enabled = !saving && !generating, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
-                Text("Lascia vuoto per usare il numero di file. Il ciclo usa al massimo le file disponibili.",
+                Text("File diverse che ogni studente deve completare prima del reset (vuoto = numero di file).",
                     color = AppTheme.TextMuted, style = MaterialTheme.typography.bodySmall)
                 Text("Mappe da aspettare per le coppie", style = MaterialTheme.typography.labelLarge, color = AppTheme.TextDark)
                 AilaPillTextField(
@@ -1314,8 +1380,254 @@ private fun SeatMapRotationSettings(
                     }
                 )
             }
+            if (onRequestManualReset != null || onOpenSimulation != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onRequestManualReset != null) {
+                        AilaTextButton(onClick = onRequestManualReset, enabled = !generating) {
+                            Text("Reset manuale file")
+                        }
+                    }
+                    if (onOpenSimulation != null) {
+                        AilaTextButton(onClick = onOpenSimulation, enabled = !generating) {
+                            Text("Simula mesi futuri")
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun RotationResetRequestsPanel(
+    requests: List<circolareplus.data.remote.dto.SeatRotationResetRequestDto>,
+    studentsMap: Map<String, User>,
+    onApprove: suspend (String) -> Unit,
+    onReject: suspend (String) -> Unit
+) {
+    if (requests.isEmpty()) return
+    val scope = rememberCoroutineScope()
+    var busyId by remember { mutableStateOf<String?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+
+    AilaCard(containerColor = AppTheme.TintAmber) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Richieste di reset rotazione file (${requests.size})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = AppTheme.TintAmberInk
+            )
+            Text(
+                text = "Servono le firme di 2 Rappresentanti e 1 Guardia di Sicurezza. Lo storico compagni resta invariato.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AppTheme.TextMuted
+            )
+            actionError?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = AppTheme.TintRedInk)
+            }
+            requests.forEach { req ->
+                val isBusy = busyId == req.id
+                val studentNames = req.studentIds.joinToString(", ") { id ->
+                    studentsMap[id]?.let { "${it.firstName} ${it.lastName}".trim() } ?: id
+                }
+                AilaCard {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Chiesta da ${req.requestedByName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AppTheme.PrimaryBlue
+                        )
+                        Text(
+                            text = "Studenti: $studentNames",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AppTheme.TextDark
+                        )
+                        if (req.reason.isNotBlank()) {
+                            Text(
+                                text = "Motivo: ${req.reason}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppTheme.TextMuted
+                            )
+                        }
+                        Text(
+                            text = "Firme: Rappresentanti ${req.repApprovals}/${req.repRequired} · Guardia ${req.guardApprovals}/${req.guardRequired}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AppTheme.TextDark,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!req.myApproved) {
+                                AilaPrimaryButton(
+                                    text = if (isBusy) "Firma…" else "Firma e approva",
+                                    onClick = {
+                                        busyId = req.id
+                                        actionError = null
+                                        scope.launch {
+                                            try {
+                                                onApprove(req.id)
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                actionError = e.message ?: "Impossibile firmare la richiesta."
+                                            } finally {
+                                                busyId = null
+                                            }
+                                        }
+                                    },
+                                    enabled = !isBusy,
+                                    compact = true
+                                )
+                            } else {
+                                Text(
+                                    text = "Hai già firmato",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AppTheme.TintGreenInk,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            AilaTextButton(
+                                onClick = {
+                                    busyId = req.id
+                                    actionError = null
+                                    scope.launch {
+                                        try {
+                                            onReject(req.id)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            actionError = e.message ?: "Impossibile rifiutare la richiesta."
+                                        } finally {
+                                            busyId = null
+                                        }
+                                    }
+                                },
+                                enabled = !isBusy
+                            ) {
+                                Text("Rifiuta")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RotationResetRequestDialog(
+    students: List<User>,
+    onSubmit: suspend (studentIds: List<String>, reason: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var reason by remember { mutableStateOf("") }
+    var submitting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    circolareplus.design.AilaAlertDialog(
+        onDismissRequest = { if (!submitting) onDismiss() },
+        title = {
+            Text(
+                text = "Reset manuale rotazione file",
+                style = MaterialTheme.typography.titleLarge,
+                color = AppTheme.TextDark
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Seleziona gli studenti di cui azzerare il ciclo delle file. Lo storico dei compagni di banco resta invariato. Servono le firme di 2 Rappresentanti e della Guardia di Sicurezza.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppTheme.TextMuted
+                )
+                error?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = AppTheme.TintRedInk)
+                }
+                AilaPillTextField(
+                    value = reason,
+                    onValueChange = { reason = it.take(500) },
+                    placeholder = "Motivo (facoltativo)",
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    enabled = !submitting
+                )
+                students.forEach { student ->
+                    val checked = student.id in selectedIds
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = !submitting) {
+                                selectedIds = if (checked) selectedIds - student.id else selectedIds + student.id
+                            }
+                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { isChecked ->
+                                if (!submitting) {
+                                    selectedIds = if (isChecked) selectedIds + student.id else selectedIds - student.id
+                                }
+                            },
+                            enabled = !submitting
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "${student.firstName} ${student.lastName}".trim(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AppTheme.TextDark
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            AilaPrimaryButton(
+                text = if (submitting) "Invio…" else "Invia richiesta (${selectedIds.size})",
+                enabled = selectedIds.isNotEmpty() && !submitting,
+                onClick = {
+                    scope.launch {
+                        submitting = true
+                        error = null
+                        try {
+                            onSubmit(selectedIds.toList(), reason.trim())
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: "Impossibile inviare la richiesta."
+                        } finally {
+                            submitting = false
+                        }
+                    }
+                }
+            )
+        },
+        dismissButton = {
+            AilaTextButton(onClick = onDismiss, enabled = !submitting) {
+                Text("Annulla")
+            }
+        }
+    )
 }
 
 @Composable

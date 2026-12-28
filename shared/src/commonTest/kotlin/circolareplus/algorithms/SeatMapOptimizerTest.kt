@@ -45,32 +45,103 @@ class SeatMapOptimizerTest {
         assertEquals(setOf(1, 2, 3), SeatMapOptimizer.allowedRowsForStudent("s1", profiles,
             listOf(history[1].copy(mapIndex = 1)), rows, policy))
         assertEquals(rows, SeatMapOptimizer.allowedRowsForStudent("s1", profiles, history, rows, policy))
-        assertEquals(setOf(2), SeatMapOptimizer.allowedRowsForStudent("priority", profiles, history, rows, policy, "2026-11-01"))
-        val scoring = SeatMapOptimizer.rotationScoringHistory(history, profiles, rows.size, policy)
+        assertEquals(setOf(2), SeatMapOptimizer.allowedRowsForStudent("priority", profiles, history, rows, policy))
+        val scoring = SeatMapOptimizer.rotationScoringHistory(history, profiles, rows, policy)
         assertTrue(scoring.all { it.deskAssignments.keys == setOf("priority") })
     }
 
     @Test
-    fun priorityPassRotatesOnlyThroughFirstThreeRows() {
+    fun priorityPassRotatesOnlyThroughFirstThreeRowsAndResetsAfterThreeDistinctRows() {
         val profiles = mapOf("s1" to StudentProfile("s1", 170, priorityPass = true))
-        val history = listOf(
-            SeatMapHistoryRecord(2, emptySet(), mapOf("s1" to (0 to 0)), "2026-08-31"),
+        val rows = setOf(0, 1, 2, 3)
+        // Due file fatte (anche con date lontanissime: il calendario non conta).
+        val afterTwo = listOf(
+            SeatMapHistoryRecord(2, emptySet(), mapOf("s1" to (0 to 0)), "2020-01-01"),
             SeatMapHistoryRecord(1, emptySet(), mapOf("s1" to (1 to 0)), "2026-09-30")
         )
-        assertEquals(setOf(2), SeatMapOptimizer.allowedRowsForStudent("s1", profiles, history, setOf(0, 1, 2, 3), todayIso = "2026-10-01"))
-        assertEquals(setOf(0, 2), SeatMapOptimizer.allowedRowsForStudent("s1", profiles, history, setOf(0, 1, 2, 3), todayIso = "2026-11-01"))
-        assertEquals(setOf(0, 1, 2), SeatMapOptimizer.allowedRowsForStudent("s1", profiles, history, setOf(0, 1, 2, 3), todayIso = "2026-12-01"))
+        assertEquals(setOf(2), SeatMapOptimizer.allowedRowsForStudent("s1", profiles, afterTwo, rows))
+
+        // Completate tutte e 3 le file accessibili (0, 1, 2) -> reset immediato: tutte e 3 riaperte,
+        // compresa la fila 2 appena usata (stessa fila due mesi di seguito a cavallo del reset).
+        val afterThree = listOf(
+            SeatMapHistoryRecord(3, emptySet(), mapOf("s1" to (0 to 0)), "2026-08-31"),
+            SeatMapHistoryRecord(2, emptySet(), mapOf("s1" to (1 to 0)), "2026-09-30"),
+            SeatMapHistoryRecord(1, emptySet(), mapOf("s1" to (2 to 0)), "2026-10-31")
+        )
+        assertEquals(setOf(0, 1, 2), SeatMapOptimizer.allowedRowsForStudent("s1", profiles, afterThree, rows))
+        // Stessa fila 2 subito dopo il reset: nessuna violazione, e ora nel nuovo ciclo fila 2 è fatta.
+        val afterRepeatAtBoundary = listOf(
+            SeatMapHistoryRecord(4, emptySet(), mapOf("s1" to (0 to 0))),
+            SeatMapHistoryRecord(3, emptySet(), mapOf("s1" to (1 to 0))),
+            SeatMapHistoryRecord(2, emptySet(), mapOf("s1" to (2 to 0))),
+            SeatMapHistoryRecord(1, emptySet(), mapOf("s1" to (2 to 0)))
+        )
+        assertEquals(setOf(0, 1), SeatMapOptimizer.allowedRowsForStudent("s1", profiles, afterRepeatAtBoundary, rows))
+    }
+
+    @Test
+    fun absentStudentDoesNotResetWithClassAndNewStudentStartsFresh() {
+        val rows = setOf(0, 1, 2)
+        // s1 ha fatto tutte e 3 le file (0, 1, 2) -> si azzera.
+        // absent era assente nella mappa 1: ha fatto solo 0 e 1 -> deve ancora fare 2, non si azzera con s1.
+        // newcomer non compare nello storico -> parte da zero (tutte le file consentite).
+        val history = listOf(
+            SeatMapHistoryRecord(3, emptySet(), mapOf("s1" to (0 to 0), "absent" to (0 to 1))),
+            SeatMapHistoryRecord(2, emptySet(), mapOf("s1" to (1 to 0), "absent" to (1 to 1))),
+            SeatMapHistoryRecord(1, emptySet(), mapOf("s1" to (2 to 0)))
+        )
+        assertEquals(rows, SeatMapOptimizer.allowedRowsForStudent("s1", emptyMap(), history, rows))
+        assertEquals(setOf(2), SeatMapOptimizer.allowedRowsForStudent("absent", emptyMap(), history, rows))
+        assertEquals(rows, SeatMapOptimizer.allowedRowsForStudent("newcomer", emptyMap(), history, rows))
+    }
+
+    @Test
+    fun manuallyRepeatedRowDoesNotCountTwiceAndRemovedHistoricalRowIsIgnored() {
+        val rows = setOf(0, 1, 2)
+        // s1 ha ripetuto la fila 0 a mano due volte e in passato era in fila 5 (non più esistente).
+        val history = listOf(
+            SeatMapHistoryRecord(4, emptySet(), mapOf("s1" to (5 to 0))),
+            SeatMapHistoryRecord(3, emptySet(), mapOf("s1" to (0 to 0))),
+            SeatMapHistoryRecord(2, emptySet(), mapOf("s1" to (0 to 0))),
+            SeatMapHistoryRecord(1, emptySet(), mapOf("s1" to (1 to 0)))
+        )
+        // Solo 0 e 1 sono file diverse valide -> resta obbligatoria la 2 (la ripetizione di 0 non azzera il ciclo).
+        assertEquals(setOf(2), SeatMapOptimizer.allowedRowsForStudent("s1", emptyMap(), history, rows))
+    }
+
+    @Test
+    fun manualResetMarkerClearsRowsOnlyForTargetStudentAndKeepsCompanionHistory() {
+        val rows = setOf(0, 1, 2)
+        val history = listOf(
+            SeatMapHistoryRecord(2, setOf("s1" to "s2"), mapOf("s1" to (0 to 0), "s2" to (0 to 0)), "2026-09-01 10:00:00", id = "m1"),
+            SeatMapHistoryRecord(1, setOf("s1" to "s3"), mapOf("s1" to (1 to 0), "s2" to (1 to 0)), "2026-10-01 10:00:00", id = "m2")
+        )
+        val resets = listOf(
+            SeatRowRotationReset(studentId = "s1", resetAt = "2026-10-02 10:00:00", lastMapId = "m2", lastMapPublishedAt = "2026-10-01 10:00:00")
+        )
+        // Per s1 il marcatore azzera le file; per s2 no.
+        assertEquals(rows, SeatMapOptimizer.allowedRowsForStudent("s1", emptyMap(), history, rows, rowResets = resets))
+        assertEquals(setOf(2), SeatMapOptimizer.allowedRowsForStudent("s2", emptyMap(), history, rows, rowResets = resets))
+        // I vincoli sui compagni di banco restano intatti.
+        assertTrue(("s1" to "s2") in SeatMapOptimizer.recentCompanionPairs(history))
+        assertTrue(("s1" to "s3") in SeatMapOptimizer.recentCompanionPairs(history))
+
+        // Una mappa pubblicata DOPO il marcatore ricomincia a contare per s1.
+        val afterNewMap = listOf(
+            SeatMapHistoryRecord(1, emptySet(), mapOf("s1" to (0 to 0), "s2" to (2 to 0)), "2026-11-01 10:00:00", id = "m3"),
+            history[1].copy(mapIndex = 2),
+            history[0].copy(mapIndex = 3)
+        )
+        assertEquals(setOf(1, 2), SeatMapOptimizer.allowedRowsForStudent("s1", emptyMap(), afterNewMap, rows, rowResets = resets))
     }
 
     @Test
     fun optimizerHonorsFourMapCycleForEveryStudentAcrossSeeds() {
         val students = (0 until 8).map { User("s$it", "Nome", "$it", "s$it") }
-        val now = circolareplus.util.today()
         val history = (1..3).map { ago ->
-            val month = now.year * 12 + now.month - 1 - ago
             SeatMapHistoryRecord(ago, emptySet(), students.mapIndexed { index, student ->
                 student.id to ((index + ago) % 4 to 0)
-            }.toMap(), circolareplus.util.CivilDate(month / 12, month % 12 + 1, 1).toIso())
+            }.toMap())
         }
         val slots = (0..3).map { SeatMapOptimizer.DeskSlot(it, 0, 2) }
         for (seed in 1L..5L) {
@@ -84,18 +155,63 @@ class SeatMapOptimizerTest {
     }
 
     @Test
-    fun reportsInsufficientRowCapacityWithoutBreakingRotation() {
+    fun reportsInsufficientRowCapacityNamingForcedStudentsWithoutRelaxingConstraints() {
         val students = (0 until 8).map { User("s$it", "Nome", "$it", "s$it") }
-        val now = circolareplus.util.today()
         val history = (1..3).map { ago ->
-            val month = now.year * 12 + now.month - 1 - ago
-            SeatMapHistoryRecord(ago, emptySet(), students.associate { it.id to (ago - 1 to 0) },
-                circolareplus.util.CivilDate(month / 12, month % 12 + 1, 1).toIso())
+            SeatMapHistoryRecord(ago, emptySet(), students.associate { it.id to (ago - 1 to 0) })
         }
-        assertFailsWith<IllegalArgumentException> {
+        val ex = assertFailsWith<IllegalArgumentException> {
             SeatMapOptimizer.optimize(students, emptyMap(), emptyMap(), emptyMap(), history,
                 OptimizerWeights(), true, 1L, slots = (0..3).map { SeatMapOptimizer.DeskSlot(it, 0, 2) })
         }
+        val msg = ex.message.orEmpty()
+        assertTrue("fila 4" in msg, "Deve indicare la fila senza posti sufficienti: $msg")
+        assertTrue("Nome 0" in msg && "Nome 7" in msg, "Deve elencare gli studenti bloccati: $msg")
+        assertTrue("reset manuale" in msg.lowercase(), "Deve suggerire il reset manuale: $msg")
+    }
+
+    @Test
+    fun multiMonthSimulationIsIsolatedAndDoesNotAffectOfficialGeneration() = kotlinx.coroutines.test.runTest {
+        val students = (0 until 12).map { User("s$it", "Studente", "$it", "s$it") }
+        val profiles = mapOf("s0" to StudentProfile("s0", 170, priorityPass = true))
+        val history = listOf(
+            SeatMapHistoryRecord(1, setOf("s0" to "s1"), students.mapIndexed { idx, u -> u.id to (idx % 4 to 0) }.toMap(), id = "h1")
+        )
+        val resets = listOf(
+            SeatRowRotationReset("s2", "2026-10-01 10:00:00", lastMapId = "h1", lastMapPublishedAt = "2026-10-01 09:00:00")
+        )
+        val historySnapshot = history.map { it.copy() }
+        val resetsSnapshot = resets.map { it.copy() }
+        val slots = SeatMapOptimizer.buildDeskSlots(listOf(4, 4, 4, 4), SeatMapOptimizer.SEATS_PER_DESK_PAIR, students.size)
+        val rotation = SeatMapRotationPolicy(rowCycleMaps = null, companionWaitMaps = 1)
+
+        val officialBefore = SeatMapOptimizer.optimize(
+            students = students, profiles = profiles, ratings = emptyMap(), socialPreferences = emptyMap(),
+            history = history, weights = OptimizerWeights(), isSmallClass = true, seed = 42L,
+            maxIterations = 80, slots = slots, rotation = rotation, rowResets = resets
+        )
+
+        val configs = (1..4).map { month ->
+            SimulationMonthConfig(monthIndex = month, rowSeats = listOf(4, 4, 4, 4), seatsPerDesk = SeatMapOptimizer.SEATS_PER_DESK_PAIR)
+        }
+        val sim = SeatMapSimulator.simulate(
+            students = students, profiles = profiles, ratings = emptyMap(), socialPreferences = emptyMap(),
+            initialHistory = history, initialResets = resets, rotation = rotation,
+            monthConfigs = configs, seed = 99L, maxIterations = 60, maxNoImprovement = 30
+        )
+
+        assertEquals(4, sim.months.size, "Simulazione interrotta: ${sim.failureReason}")
+        assertNull(sim.failedMonthIndex)
+        // Lo storico e i marcatori originali sono intatti.
+        assertEquals(historySnapshot, history)
+        assertEquals(resetsSnapshot, resets)
+        // La generazione ufficiale con lo stesso seed dà il medesimo risultato prima e dopo la simulazione.
+        val officialAfter = SeatMapOptimizer.optimize(
+            students = students, profiles = profiles, ratings = emptyMap(), socialPreferences = emptyMap(),
+            history = history, weights = OptimizerWeights(), isSmallClass = true, seed = 42L,
+            maxIterations = 80, slots = slots, rotation = rotation, rowResets = resets
+        )
+        assertEquals(officialBefore, officialAfter)
     }
 
     @Test

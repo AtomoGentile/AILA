@@ -6,8 +6,15 @@
 import { Hono } from 'hono';
 import type { Env, JWTPayload } from '../types';
 import { authMiddleware, requireRole, newUUID, resolveClassId } from '../auth';
-import { notifyClass } from '../services/fcm';
+import { notifyClass, notifyUsers } from '../services/fcm';
 import { inBackground } from '../services/background';
+import {
+  DELETE_QUORUM_REPS,
+  DELETE_QUORUM_GUARDS,
+  getSignerRole,
+  getClassSigners,
+  type SignerRole,
+} from '../services/deleteQuorum';
 
 const seatmap = new Hono<{ Bindings: Env; Variables: { jwtPayload: JWTPayload } }>();
 
@@ -62,6 +69,19 @@ seatmap.get('/history', async (c) => {
         ' ORDER BY map_index ASC'
       ).bind(classId).all<HistoryRow>();
   const rotation = optimizer ? rows.results[0] : undefined;
+  const resetRows = optimizer
+    ? await c.env.DB.prepare(
+        `SELECT student_id, reset_at, last_map_id, last_map_published_at
+         FROM seat_row_rotation_resets
+         WHERE class_id = ?
+         ORDER BY reset_at DESC`
+      ).bind(classId).all<{
+        student_id: string;
+        reset_at: string;
+        last_map_id: string | null;
+        last_map_published_at: string | null;
+      }>()
+    : null;
   return c.json({
     history: rows.results.filter(r => r.id !== null).map((r) => ({
       id: r.id,
@@ -72,7 +92,13 @@ seatmap.get('/history', async (c) => {
     ...(rotation && {
       rotation: { rowCycleMaps: rotation.rowCycleMaps, companionWaitMaps: rotation.companionWaitMaps },
       publishedCount: rotation.publishedCount,
-      rotationRevision: rotation.rotationRevision
+      rotationRevision: rotation.rotationRevision,
+      rowResets: (resetRows?.results ?? []).map((r) => ({
+        studentId: r.student_id,
+        resetAt: r.reset_at,
+        lastMapId: r.last_map_id,
+        lastMapPublishedAt: r.last_map_published_at,
+      })),
     })
   });
 });
@@ -343,8 +369,209 @@ seatmap.post('/relink-student', requireRole('REPRESENTATIVE'), async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE seat_map_history SET layout_json = REPLACE(layout_json, ?, ?) WHERE class_id = ?')
       .bind(JSON.stringify(body.previousId), JSON.stringify(body.studentId), classId),
-
+    c.env.DB.prepare('UPDATE seat_row_rotation_resets SET student_id = ? WHERE class_id = ? AND student_id = ?')
+      .bind(body.studentId, classId, body.previousId),
   ]);
+  return c.json({ success: true });
+});
+
+// ---------------------------------------------------------------------------
+// Reset manuale della rotazione file per singoli studenti (con quorum)
+// Stesso quorum di deleteQuorum.ts (DELETE_QUORUM_REPS + DELETE_QUORUM_GUARDS).
+// NON cancella lo storico: salva marcatori in seat_row_rotation_resets e
+// incrementa classes.seat_rotation_revision solo ad approvazione raggiunta.
+// ---------------------------------------------------------------------------
+seatmap.get('/rotation-resets/requests', async (c) => {
+  const payload = c.get('jwtPayload');
+  const classId = await resolveClassId(c);
+  const role = await getSignerRole(c.env, payload.sub, classId);
+  if (!role) return c.json({ error: 'Solo Rappresentanti o Guardia di Sicurezza' }, 403);
+
+  const rows = await c.env.DB.prepare(
+    `SELECT r.id, r.student_ids_json, r.reason, r.status, r.created_at,
+            u.first_name || ' ' || u.last_name AS requester_name
+     FROM seat_rotation_reset_requests r
+     JOIN users u ON u.id = r.requested_by
+     WHERE r.class_id = ? AND r.status = 'PENDING'
+     ORDER BY r.created_at DESC
+     LIMIT 40`
+  ).bind(classId).all<{
+    id: string; student_ids_json: string; reason: string; status: string; created_at: string; requester_name: string;
+  }>();
+
+  if (!rows.results.length) return c.json({ requests: [] });
+
+  const reqIds = rows.results.map((r) => r.id);
+  const appRows = await c.env.DB.prepare(
+    `SELECT request_id, user_id, role FROM seat_rotation_reset_approvals
+     WHERE request_id IN (${reqIds.map(() => '?').join(',')})`
+  ).bind(...reqIds).all<{ request_id: string; user_id: string; role: SignerRole }>();
+
+  const byReq = new Map<string, { reps: number; guards: number; mine: boolean }>();
+  for (const a of appRows.results) {
+    const entry = byReq.get(a.request_id) ?? { reps: 0, guards: 0, mine: false };
+    if (a.role === 'REPRESENTATIVE') entry.reps++;
+    else if (a.role === 'SECURITY_GUARD') entry.guards++;
+    if (a.user_id === payload.sub) entry.mine = true;
+    byReq.set(a.request_id, entry);
+  }
+
+  return c.json({
+    requests: rows.results.map((r) => {
+      const counts = byReq.get(r.id) ?? { reps: 0, guards: 0, mine: false };
+      let studentIds: string[] = [];
+      try {
+        const parsed = JSON.parse(r.student_ids_json);
+        if (Array.isArray(parsed)) studentIds = parsed.filter((x): x is string => typeof x === 'string');
+      } catch {
+        studentIds = [];
+      }
+      return {
+        id: r.id,
+        studentIds,
+        reason: r.reason,
+        status: r.status,
+        requestedByName: r.requester_name,
+        createdAt: r.created_at,
+        repApprovals: counts.reps,
+        repRequired: DELETE_QUORUM_REPS,
+        guardApprovals: counts.guards,
+        guardRequired: DELETE_QUORUM_GUARDS,
+        myApproved: counts.mine,
+      };
+    }),
+  });
+});
+
+seatmap.post('/rotation-resets/requests', requireRole('REPRESENTATIVE'), async (c) => {
+  const payload = c.get('jwtPayload');
+  const classId = await resolveClassId(c);
+
+  const cls = await c.env.DB.prepare(
+    'SELECT security_guard_id FROM classes WHERE id = ?'
+  ).bind(classId).first<{ security_guard_id: string | null }>();
+  if (!cls?.security_guard_id) {
+    return c.json(
+      { error: 'Prima va nominata la Guardia di Sicurezza nella scheda Classe → Gestione.' },
+      409
+    );
+  }
+
+  const body = await c.req.json<{ studentIds?: unknown; reason?: unknown }>().catch(() => ({} as { studentIds?: unknown; reason?: unknown }));
+  if (!Array.isArray(body.studentIds) || body.studentIds.length === 0) {
+    return c.json({ error: 'Seleziona almeno uno studente per il reset della rotazione.' }, 400);
+  }
+  const uniqueIds = [...new Set(body.studentIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))];
+  if (uniqueIds.length === 0 || uniqueIds.length !== body.studentIds.length) {
+    return c.json({ error: 'Elenco studenti non valido.' }, 400);
+  }
+  const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+
+  const members = await c.env.DB.prepare(
+    `SELECT id FROM users WHERE class_id = ?
+     UNION SELECT id FROM class_dummies WHERE class_id = ?`
+  ).bind(classId, classId).all<{ id: string }>();
+  const validIds = new Set(members.results.map((m) => m.id));
+  if (uniqueIds.some((id) => !validIds.has(id))) {
+    return c.json({ error: 'Uno o più studenti selezionati non appartengono alla classe.' }, 400);
+  }
+
+  const id = newUUID();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO seat_rotation_reset_requests (id, class_id, student_ids_json, reason, requested_by)
+       VALUES (?, ?, ?, ?, ?)`
+    ).bind(id, classId, JSON.stringify(uniqueIds), reason, payload.sub),
+    c.env.DB.prepare(
+      `INSERT INTO seat_rotation_reset_approvals (request_id, user_id, role) VALUES (?, ?, 'REPRESENTATIVE')`
+    ).bind(id, payload.sub),
+  ]);
+
+  const signers = (await getClassSigners(c.env, classId)).filter((u) => u !== payload.sub);
+  if (signers.length) {
+    inBackground(c, notifyUsers(
+      c.env,
+      signers,
+      'Richiesta reset rotazione posti',
+      `Serve la tua firma per resettare la rotazione file di ${uniqueIds.length} ${uniqueIds.length === 1 ? 'studente' : 'studenti'}.`,
+      { action: 'seat_map_updated' }
+    ).catch(() => {}));
+  }
+
+  return c.json({ id, status: 'PENDING' }, 201);
+});
+
+seatmap.post('/rotation-resets/requests/:requestId/approve', async (c) => {
+  const payload = c.get('jwtPayload');
+  const classId = await resolveClassId(c);
+  const role = await getSignerRole(c.env, payload.sub, classId);
+  if (!role) return c.json({ error: 'Solo Rappresentanti o Guardia di Sicurezza' }, 403);
+
+  const requestId = c.req.param('requestId');
+  const req = await c.env.DB.prepare(
+    `SELECT id, student_ids_json, status FROM seat_rotation_reset_requests WHERE id = ? AND class_id = ?`
+  ).bind(requestId, classId).first<{ id: string; student_ids_json: string; status: string }>();
+  if (!req) return c.json({ error: 'Richiesta non trovata' }, 404);
+  if (req.status !== 'PENDING') return c.json({ error: 'Richiesta già chiusa' }, 409);
+
+  await c.env.DB.prepare(
+    `INSERT OR IGNORE INTO seat_rotation_reset_approvals (request_id, user_id, role) VALUES (?, ?, ?)`
+  ).bind(requestId, payload.sub, role).run();
+
+  const approvals = await c.env.DB.prepare(
+    'SELECT role FROM seat_rotation_reset_approvals WHERE request_id = ?'
+  ).bind(requestId).all<{ role: SignerRole }>();
+
+  const reps = approvals.results.filter((a) => a.role === 'REPRESENTATIVE').length;
+  const guards = approvals.results.filter((a) => a.role === 'SECURITY_GUARD').length;
+
+  if (reps >= DELETE_QUORUM_REPS && guards >= DELETE_QUORUM_GUARDS) {
+    const updated = await c.env.DB.prepare(
+      `UPDATE seat_rotation_reset_requests SET status = 'APPROVED', resolved_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND class_id = ? AND status = 'PENDING'`
+    ).bind(requestId, classId).run();
+    if ((updated.meta.changes ?? 0) > 0) {
+      const latestMap = await c.env.DB.prepare(
+        'SELECT id, published_at FROM seat_map_history WHERE class_id = ? ORDER BY map_index ASC LIMIT 1'
+      ).bind(classId).first<{ id: string; published_at: string }>();
+      let studentIds: string[] = [];
+      try {
+        const parsed = JSON.parse(req.student_ids_json);
+        if (Array.isArray(parsed)) studentIds = parsed.filter((x): x is string => typeof x === 'string');
+      } catch {
+        studentIds = [];
+      }
+      const statements = studentIds.map((studentId) =>
+        c.env.DB.prepare(
+          `INSERT INTO seat_row_rotation_resets (id, class_id, student_id, last_map_id, last_map_published_at, request_id)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        ).bind(newUUID(), classId, studentId, latestMap?.id ?? null, latestMap?.published_at ?? null, requestId)
+      );
+      statements.push(
+        c.env.DB.prepare(
+          'UPDATE classes SET seat_rotation_revision = seat_rotation_revision + 1 WHERE id = ?'
+        ).bind(classId)
+      );
+      await c.env.DB.batch(statements);
+    }
+    return c.json({ success: true, executed: true });
+  }
+
+  return c.json({ success: true, executed: false });
+});
+
+seatmap.post('/rotation-resets/requests/:requestId/reject', async (c) => {
+  const payload = c.get('jwtPayload');
+  const classId = await resolveClassId(c);
+  const role = await getSignerRole(c.env, payload.sub, classId);
+  if (!role) return c.json({ error: 'Solo Rappresentanti o Guardia di Sicurezza' }, 403);
+
+  const requestId = c.req.param('requestId');
+  const res = await c.env.DB.prepare(
+    `UPDATE seat_rotation_reset_requests SET status = 'REJECTED', resolved_at = CURRENT_TIMESTAMP
+     WHERE id = ? AND class_id = ? AND status = 'PENDING'`
+  ).bind(requestId, classId).run();
+  if ((res.meta.changes ?? 0) === 0) return c.json({ error: 'Richiesta non trovata o già chiusa' }, 404);
   return c.json({ success: true });
 });
 

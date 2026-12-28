@@ -83,7 +83,16 @@ data class SeatMapHistoryRecord(
     val pairs: Set<Pair<String, String>>,
     val deskAssignments: Map<String, Pair<Int, Int>>, // studentId -> (row, col)
     val publishedAt: String? = null,
-    val publicationNumber: Int? = null
+    val publicationNumber: Int? = null,
+    val id: String? = null
+)
+
+@Serializable
+data class SeatRowRotationReset(
+    val studentId: String,
+    val resetAt: String,
+    val lastMapId: String? = null,
+    val lastMapPublishedAt: String? = null
 )
 
 @Serializable
@@ -868,7 +877,8 @@ object SeatMapOptimizer {
         // sostituiscono la disposizione automatica a 3 banchi per fila.
         slots: List<DeskSlot>? = null,
         initialLayout: List<DeskAssignment>? = null,
-        rotation: SeatMapRotationPolicy = SeatMapRotationPolicy()
+        rotation: SeatMapRotationPolicy = SeatMapRotationPolicy(),
+        rowResets: List<SeatRowRotationReset> = emptyList()
     ): List<DeskAssignment> {
         require(seatsPerDesk == SEATS_PER_DESK_PAIR || seatsPerDesk == SEATS_PER_DESK_TRIO) {
             "seatsPerDesk deve essere $SEATS_PER_DESK_PAIR (coppia) o $SEATS_PER_DESK_TRIO (trio), ricevuto $seatsPerDesk"
@@ -887,16 +897,16 @@ object SeatMapOptimizer {
                 layout.all { deskOccupantIds(it).size <= it.seats && !hasForbiddenPairAtDesk(it, constraintPreferences) } &&
                 (slots == null || layout.map { Triple(it.row, it.column, it.seats) }.toSet() ==
                     slots.map { Triple(it.row, it.column, it.seats) }.toSet()) &&
-                rowRotationViolations(layout, profiles, history, rotation).isEmpty()
+                rowRotationViolations(layout, profiles, history, rotation, rowResets).isEmpty()
         }
         var current = incumbent ?: if (slots != null) buildInitialLayoutFromSlots(students, constraintPreferences, random, slots)
         else buildInitialLayout(students, constraintPreferences, random, seatsPerDesk)
         val rows = availableRows(current)
-        val scoringHistory = rotationScoringHistory(history, profiles, rows.size, rotation)
+        val scoringHistory = rotationScoringHistory(history, profiles, rows, rotation, rowResets)
         val evaluator = PreparedScoreEvaluator(profiles, ratings, socialPreferences, scoringHistory, weights, isSmallClass, disciplinePairs)
         fun score(layout: List<DeskAssignment>) = evaluator.total(layout)
         val allowedRows = students.associate { student ->
-            student.id to allowedRowsForStudent(student.id, profiles, history, rows, rotation)
+            student.id to allowedRowsForStudent(student.id, profiles, history, rows, rotation, rowResets)
         }
         current = arrangeWithRowRotation(current, students, allowedRows, constraintPreferences, random)
         var currentScore = score(current)
@@ -1050,7 +1060,8 @@ object SeatMapOptimizer {
         preferences: Map<Pair<String, String>, SocialPreferenceScore>, history: List<SeatMapHistoryRecord>,
         weights: OptimizerWeights, isSmallClass: Boolean,
         disciplinePairs: Set<Pair<String, String>> = emptySet(), maxCandidates: Int = 3000,
-        rotation: SeatMapRotationPolicy = SeatMapRotationPolicy()
+        rotation: SeatMapRotationPolicy = SeatMapRotationPolicy(),
+        rowResets: List<SeatRowRotationReset> = emptyList()
     ): List<DeskAssignment> {
         require(deskIndices.distinct().size == deskIndices.size && deskIndices.size in 2..3)
         require(deskIndices.all { it in layout.indices && layout[it].seats in 1..3 })
@@ -1062,8 +1073,8 @@ object SeatMapOptimizer {
             val desk = layout[index]
             deskOccupantIds(desk) + List(desk.seats - deskOccupantIds(desk).size) { null }
         }.sortedWith(compareBy<String?> { it == null }.thenBy { it })
-        val allowed = ids.filterNotNull().associateWith { allowedRowsForStudent(it, profiles, history, rows, rotation) }
-        val scoringHistory = rotationScoringHistory(history, profiles, rows.size, rotation)
+        val allowed = ids.filterNotNull().associateWith { allowedRowsForStudent(it, profiles, history, rows, rotation, rowResets) }
+        val scoringHistory = rotationScoringHistory(history, profiles, rows, rotation, rowResets)
         val evaluator = PreparedScoreEvaluator(profiles, ratings, preferences, scoringHistory, weights, isSmallClass, disciplinePairs)
         var best = layout
         var bestScore = evaluator.total(layout)
@@ -1152,21 +1163,105 @@ object SeatMapOptimizer {
     private fun availableRows(layout: List<DeskAssignment>): Set<Int> =
         layout.filter { it.seats > 0 }.mapTo(mutableSetOf()) { it.row }
 
-    private fun mapsInRowCycle(history: List<SeatMapHistoryRecord>, rowCount: Int, rotation: SeatMapRotationPolicy): Int {
-        if (rowCount <= 1) return 0
-        val cycle = (rotation.rowCycleMaps ?: rowCount).coerceIn(1, rowCount)
-        val published = history.maxOfOrNull { it.publicationNumber ?: it.mapIndex } ?: 0
-        return published % cycle
+    data class RowCycleState(
+        val accessibleRows: Set<Int>,
+        val completedRows: Set<Int>,
+        val allowedRows: Set<Int>,
+        val activeMapIndices: Set<Int>,
+        val resetCount: Int,
+        val cycleTarget: Int
+    )
+
+    private fun normalizeTimestamp(value: String): String =
+        value.trim().replace('T', ' ').substringBefore('.').removeSuffix("Z")
+
+    private fun isRecordAfterReset(
+        record: SeatMapHistoryRecord,
+        reset: SeatRowRotationReset,
+        historyById: Map<String, SeatMapHistoryRecord>
+    ): Boolean {
+        val markerMap = reset.lastMapId?.let { historyById[it] }
+        if (markerMap != null) return record.mapIndex < markerMap.mapIndex
+        val cutoff = normalizeTimestamp(reset.lastMapPublishedAt ?: reset.resetAt)
+        val recordTime = record.publishedAt?.let { normalizeTimestamp(it) } ?: return true
+        return recordTime > cutoff
+    }
+
+    /**
+     * Stato del ciclo delle file per singolo studente, ripercorrendo lo storico dalla mappa
+     * più vecchia (mapIndex più alto) alla più recente, considerando solo le mappe successive
+     * a eventuali marcatori di reset manuale per lo studente.
+     * - Priority Pass: solo file accessibili 0..MAX_PRIORITY_ROW presenti nella mappa; azzera
+     *   quando sono state completate tutte.
+     * - Studenti senza pass: tutte le file presenti nella mappa; azzera quando sono state
+     *   completate [rotation.rowCycleMaps] file diverse (o tutte le file se null).
+     * - Assenze, righe non presenti nella mappa attuale e ripetizioni della stessa fila non
+     *   fanno avanzare il ciclo oltre il dovuto.
+     */
+    fun studentRowCycleState(
+        studentId: String,
+        profiles: Map<String, StudentProfile>,
+        history: List<SeatMapHistoryRecord>,
+        rows: Set<Int>,
+        rotation: SeatMapRotationPolicy = SeatMapRotationPolicy(),
+        rowResets: List<SeatRowRotationReset> = emptyList()
+    ): RowCycleState {
+        val isPriority = profiles[studentId]?.priorityPass == true
+        val accessible = if (isPriority) rows.filterTo(mutableSetOf()) { it <= MAX_PRIORITY_ROW } else rows
+        if (accessible.isEmpty()) {
+            return RowCycleState(emptySet(), emptySet(), emptySet(), emptySet(), 0, 0)
+        }
+        val target = if (isPriority) accessible.size
+        else (rotation.rowCycleMaps ?: accessible.size).coerceIn(1, accessible.size)
+
+        val studentResets = rowResets.filter { it.studentId == studentId }
+        val historyById = if (studentResets.isEmpty()) emptyMap()
+        else history.mapNotNull { record -> record.id?.let { it to record } }.toMap()
+
+        val relevantHistory = if (studentResets.isEmpty()) history
+        else history.filter { record -> studentResets.all { reset -> isRecordAfterReset(record, reset, historyById) } }
+
+        val done = mutableSetOf<Int>()
+        val activeMapIndices = mutableSetOf<Int>()
+        var resetCount = 0
+
+        for (record in relevantHistory.sortedByDescending { it.mapIndex }) {
+            val row = record.deskAssignments[studentId]?.first ?: continue
+            if (row !in accessible) continue
+            done.add(row)
+            activeMapIndices.add(record.mapIndex)
+            if (done.size >= target) {
+                done.clear()
+                activeMapIndices.clear()
+                resetCount++
+            }
+        }
+
+        return RowCycleState(
+            accessibleRows = accessible,
+            completedRows = done.toSet(),
+            allowedRows = accessible - done,
+            activeMapIndices = activeMapIndices.toSet(),
+            resetCount = resetCount,
+            cycleTarget = target
+        )
     }
 
     internal fun rotationScoringHistory(
-        history: List<SeatMapHistoryRecord>, profiles: Map<String, StudentProfile>,
-        rowCount: Int, rotation: SeatMapRotationPolicy
+        history: List<SeatMapHistoryRecord>,
+        profiles: Map<String, StudentProfile>,
+        rows: Set<Int>,
+        rotation: SeatMapRotationPolicy,
+        rowResets: List<SeatRowRotationReset> = emptyList()
     ): List<SeatMapHistoryRecord> {
-        val activeMaps = mapsInRowCycle(history, rowCount, rotation)
+        val studentIds = history.flatMapTo(mutableSetOf()) { it.deskAssignments.keys }
+        val activeByStudent = studentIds.associateWith { id ->
+            studentRowCycleState(id, profiles, history, rows, rotation, rowResets).activeMapIndices
+        }
         return history.map { record ->
-            val deskAssignments = if (record.mapIndex <= activeMaps) record.deskAssignments
-                else record.deskAssignments.filterKeys { profiles[it]?.priorityPass == true }
+            val deskAssignments = record.deskAssignments.filterKeys { studentId ->
+                record.mapIndex in activeByStudent.getValue(studentId)
+            }
             record.copy(deskAssignments = deskAssignments)
         }
     }
@@ -1177,32 +1272,76 @@ object SeatMapOptimizer {
         history: List<SeatMapHistoryRecord>,
         rows: Set<Int>,
         rotation: SeatMapRotationPolicy = SeatMapRotationPolicy(),
-        todayIso: String? = null
-    ): Set<Int> {
-        if (profiles[studentId]?.priorityPass != true) {
-            val activeMaps = mapsInRowCycle(history, rows.size, rotation)
-            return rows - history.filter { it.mapIndex in 1..activeMaps }
-                .mapNotNull { it.deskAssignments[studentId]?.first }.toSet()
-        }
-        val priorityRows = rows.filterTo(mutableSetOf()) { it <= MAX_PRIORITY_ROW }
-        val now = (if (todayIso == null) circolareplus.util.today() else circolareplus.util.parseIsoDate(todayIso)) ?: error("Data di rotazione non valida")
-        val recentRows = history.mapNotNull { record ->
-            val date = record.publishedAt?.take(10)?.let { circolareplus.util.parseIsoDate(it) }
-                ?: return@mapNotNull null
-            val months = (now.year - date.year) * 12 + now.month - date.month
-            if (months in 0 until priorityRows.size) record.deskAssignments[studentId]?.first else null
-        }.toSet()
-        return priorityRows - recentRows
-    }
+        rowResets: List<SeatRowRotationReset> = emptyList()
+    ): Set<Int> = studentRowCycleState(studentId, profiles, history, rows, rotation, rowResets).allowedRows
 
     fun rowRotationViolations(
-        layout: List<DeskAssignment>, profiles: Map<String, StudentProfile>, history: List<SeatMapHistoryRecord>,
-        rotation: SeatMapRotationPolicy = SeatMapRotationPolicy()
+        layout: List<DeskAssignment>,
+        profiles: Map<String, StudentProfile>,
+        history: List<SeatMapHistoryRecord>,
+        rotation: SeatMapRotationPolicy = SeatMapRotationPolicy(),
+        rowResets: List<SeatRowRotationReset> = emptyList()
     ): List<String> {
         val rows = availableRows(layout)
-        return layout.flatMap { desk -> deskOccupantIds(desk).filter {
-            desk.row !in allowedRowsForStudent(it, profiles, history, rows, rotation)
-        } }.distinct()
+        return layout.flatMap { desk ->
+            deskOccupantIds(desk).filter {
+                desk.row !in allowedRowsForStudent(it, profiles, history, rows, rotation, rowResets)
+            }
+        }.distinct()
+    }
+
+    private fun displayStudentName(user: User): String =
+        "${user.firstName} ${user.lastName}".trim().ifEmpty { user.username.ifEmpty { user.id } }
+
+    private fun explainRowRotationFailure(
+        layout: List<DeskAssignment>,
+        students: List<User>,
+        allowedRows: Map<String, Set<Int>>,
+        failingStudentId: String,
+        visitedSeats: Set<SeatRef>
+    ): String {
+        val rowCapacity = layout.filter { it.seats > 0 }
+            .groupBy { it.row }
+            .mapValues { (_, desks) -> desks.sumOf { it.seats } }
+        val nameOf = students.associate { it.id to displayStudentName(it) }
+
+        val noAllowed = students.filter { allowedRows.getValue(it.id).isEmpty() }
+        if (noAllowed.isNotEmpty()) {
+            val names = noAllowed.joinToString(", ") { nameOf.getValue(it.id) }
+            return "Rotazione delle file impossibile: nessuna fila consentita disponibile per $names. " +
+                "Modifica le file della disposizione oppure chiedi un reset manuale della rotazione."
+        }
+
+        val forcedOverloaded = allowedRows.entries
+            .filter { (_, allowed) -> allowed.size == 1 }
+            .groupBy { (_, allowed) -> allowed.first() }
+            .mapValues { (_, entries) -> entries.map { it.key } }
+            .filter { (row, forcedIds) -> forcedIds.size > (rowCapacity[row] ?: 0) }
+            .toList()
+            .sortedBy { it.first }
+
+        if (forcedOverloaded.isNotEmpty()) {
+            val details = forcedOverloaded.joinToString("; ") { (row, forcedIds) ->
+                val cap = rowCapacity[row] ?: 0
+                val names = forcedIds.joinToString(", ") { nameOf[it] ?: it }
+                "fila ${row + 1} ($cap posti disponibili, ma ${forcedIds.size} studenti hanno come unica scelta questa fila: $names)"
+            }
+            val suggestedRows = forcedOverloaded.joinToString(", ") { "fila ${it.first + 1}" }
+            return "Rotazione delle file impossibile: posti insufficienti in $details. " +
+                "Aumenta i posti in $suggestedRows oppure chiedi un reset manuale della rotazione."
+        }
+
+        val bottleneckRows = (visitedSeats.map { layout[it.deskIndex].row } + allowedRows.getValue(failingStudentId))
+            .toSet().sorted()
+        val restrictedStudents = students.filter {
+            val allowed = allowedRows.getValue(it.id)
+            allowed.isNotEmpty() && allowed.all { r -> r in bottleneckRows }
+        }
+        val totalCap = bottleneckRows.sumOf { rowCapacity[it] ?: 0 }
+        val rowsLabel = bottleneckRows.joinToString(", ") { "fila ${it + 1}" }
+        val names = restrictedStudents.joinToString(", ") { nameOf.getValue(it.id) }
+        return "Rotazione delle file impossibile: posti insufficienti nelle file richieste ($rowsLabel: $totalCap posti per ${restrictedStudents.size} studenti: $names). " +
+            "Aumenta i posti in $rowsLabel oppure chiedi un reset manuale della rotazione."
     }
 
     /** Parte da una disposizione lecita: i vincoli di fila e i rifiuti reciproci restano
@@ -1226,9 +1365,11 @@ object SeatMapOptimizer {
             }
             return false
         }
-        require(students.all { match(it.id, mutableSetOf()) }) {
-            "Rotazione delle file impossibile con lo storico e i posti disponibili. " +
-                "Modifica i banchi o le capienze delle file. Il Priority Pass ruota solo nelle prime tre file."
+        for (student in students) {
+            val visited = mutableSetOf<SeatRef>()
+            require(match(student.id, visited)) {
+                explainRowRotationFailure(layout, students, allowedRows, student.id, visited)
+            }
         }
         val members = Array(layout.size) { mutableListOf<String>() }
         var remaining = students.map { it.id }.shuffled(random)
@@ -1258,8 +1399,18 @@ object SeatMapOptimizer {
             return false
         }
         require(search()) {
-            "Non è stata trovata una disposizione che rispetti rotazione e coppie vietate. " +
-                "Modifica i banchi o le preferenze e riprova. I compagni degli ultimi tre mesi devono restare separati."
+            val nameOf = students.associate { it.id to displayStudentName(it) }
+            val forcedByRow = allowedRows.entries
+                .filter { (_, allowed) -> allowed.size == 1 }
+                .groupBy { (_, allowed) -> allowed.first() }
+                .toList()
+                .sortedBy { it.first }
+            val forcedInfo = if (forcedByRow.isEmpty()) "" else " Vincoli di fila unica: " +
+                forcedByRow.joinToString("; ") { (row, entries) ->
+                    "fila ${row + 1} (${entries.joinToString(", ") { nameOf[it.key] ?: it.key }})"
+                } + "."
+            "Non è stata trovata una disposizione che rispetti rotazione delle file e coppie vietate.$forcedInfo " +
+                "Aumenta i posti nelle file vincolate, modifica i banchi o le preferenze, oppure chiedi un reset manuale della rotazione."
         }
         return layout.mapIndexed { index, desk -> desk.copy(
             studentAId = members[index].getOrNull(0), studentBId = members[index].getOrNull(1),

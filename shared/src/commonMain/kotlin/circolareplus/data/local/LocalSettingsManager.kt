@@ -870,5 +870,6 @@ data class SeatMapProposalsDraft(
     val history: List<SeatMapHistoryRecord> = emptyList(),
     val weights: OptimizerWeights = OptimizerWeights(),
     val isSmallClass: Boolean = false,
-    val rotation: circolareplus.algorithms.SeatMapRotationPolicy = circolareplus.algorithms.SeatMapRotationPolicy()
+    val rotation: circolareplus.algorithms.SeatMapRotationPolicy = circolareplus.algorithms.SeatMapRotationPolicy(),
+    val rowResets: List<circolareplus.algorithms.SeatRowRotationReset> = emptyList()
 )

@@ -3,11 +3,16 @@ package circolareplus.data.repository
 import circolareplus.algorithms.*
 import circolareplus.data.remote.ApiClient
 import circolareplus.data.remote.apiJson
+import circolareplus.data.remote.dto.ApproveSeatRotationResetResponseDto
+import circolareplus.data.remote.dto.CreateSeatRotationResetRequestDto
+import circolareplus.data.remote.dto.CreateSeatRotationResetResponseDto
 import circolareplus.data.remote.dto.CurrentSeatMapResponseDto
 import circolareplus.data.remote.dto.PublishSeatMapRequestDto
 import circolareplus.data.remote.dto.SeatMapHistoryResponseDto
 import circolareplus.data.remote.dto.SeatMapDummiesResponseDto
 import circolareplus.data.remote.dto.SeatMapDummyDto
+import circolareplus.data.remote.dto.SeatRotationResetRequestDto
+import circolareplus.data.remote.dto.SeatRotationResetRequestsListDto
 import circolareplus.data.remote.dto.SuccessDto
 import circolareplus.data.remote.dto.CreateSeatMapDummyRequestDto
 import circolareplus.data.remote.dto.CreatedSeatMapDummyResponseDto
@@ -68,7 +73,8 @@ class SeatMapRepository(private val api: ApiClient? = null) {
     data class OptimizerInput(
         val history: List<SeatMapHistoryRecord>,
         val rotation: SeatMapRotationPolicy,
-        val revision: Long?
+        val revision: Long?,
+        val rowResets: List<SeatRowRotationReset> = emptyList()
     )
 
     suspend fun getHistoryForOptimizer(): List<SeatMapHistoryRecord> = getOptimizerInput().history
@@ -88,19 +94,46 @@ class SeatMapRepository(private val api: ApiClient? = null) {
             }
             SeatMapHistoryRecord(
                 mapIndex = entry.mapIndex, pairs = pairs, deskAssignments = deskPositions, publishedAt = entry.publishedAt,
-                publicationNumber = response.publishedCount?.let { it - entry.mapIndex + 1 }
+                publicationNumber = response.publishedCount?.let { it - entry.mapIndex + 1 },
+                id = entry.id
             )
         }
-        return OptimizerInput(history, response.rotation, response.rotationRevision)
+        return OptimizerInput(history, response.rotation, response.rotationRevision, response.rowResets)
     }
 
     suspend fun saveRotationPolicy(policy: SeatMapRotationPolicy): SeatMapRotationPolicy =
         requireApi().put("/api/seat-map/rotation", policy)
 
+    /** Richieste in sospeso di reset manuale della rotazione file (Rappresentanti e Guardia). */
+    suspend fun listRotationResetRequests(): List<SeatRotationResetRequestDto> =
+        requireApi().get<SeatRotationResetRequestsListDto>("/api/seat-map/rotation-resets/requests", offlineCopy = false).requests
+
+    /** Solo Rappresentante: avvia una richiesta di reset manuale della rotazione file per gli studenti scelti. */
+    suspend fun requestRotationReset(studentIds: List<String>, reason: String = ""): String =
+        requireApi().post<CreateSeatRotationResetRequestDto, CreateSeatRotationResetResponseDto>(
+            "/api/seat-map/rotation-resets/requests",
+            CreateSeatRotationResetRequestDto(studentIds = studentIds, reason = reason)
+        ).id
+
+    /** Rappresentante o Guardia: firma e approva una richiesta di reset manuale; true se eseguita. */
+    suspend fun approveRotationReset(requestId: String): Boolean =
+        requireApi().post<Map<String, String>, ApproveSeatRotationResetResponseDto>(
+            "/api/seat-map/rotation-resets/requests/$requestId/approve",
+            emptyMap()
+        ).executed
+
+    /** Rappresentante o Guardia: rifiuta una richiesta di reset manuale. */
+    suspend fun rejectRotationReset(requestId: String) {
+        requireApi().post<Map<String, String>, SuccessDto>(
+            "/api/seat-map/rotation-resets/requests/$requestId/reject",
+            emptyMap()
+        )
+    }
+
     /** Solo Rappresentante: pubblica dopo la verifica sulle regole aggiornate. */
     suspend fun publish(assignments: List<DeskAssignment>, profiles: Map<String, StudentProfile>): SuccessDto {
-        val (history, rotation, revision) = getOptimizerInput()
-        require(SeatMapOptimizer.rowRotationViolations(assignments, profiles, history, rotation).isEmpty()) {
+        val (history, rotation, revision, rowResets) = getOptimizerInput()
+        require(SeatMapOptimizer.rowRotationViolations(assignments, profiles, history, rotation, rowResets).isEmpty()) {
             "La disposizione non rispetta la rotazione delle file con lo storico e le regole attuali."
         }
         require(SeatMapOptimizer.recentCompanionViolations(assignments, history, rotation.companionWaitMaps).isEmpty()) {
@@ -186,14 +219,15 @@ class SeatMapRepository(private val api: ApiClient? = null) {
         previousProposals: List<SeatMapProposal> = emptyList(),
         onBest: suspend (SeatMapProposal) -> Unit = {},
         shouldStop: () -> Boolean = { false },
-        rotation: SeatMapRotationPolicy = SeatMapRotationPolicy()
+        rotation: SeatMapRotationPolicy = SeatMapRotationPolicy(),
+        rowResets: List<SeatRowRotationReset> = emptyList()
     ): List<SeatMapProposal> {
         val slots = customDeskSlots?.filter { it.seats > 0 }
             ?: if (rowSeats.isEmpty()) null else SeatMapOptimizer.buildDeskSlots(rowSeats, seatsPerDesk, students.size)
         require(slots == null || slots.sumOf { it.seats } >= students.size) { "Posti insufficienti per gli studenti della classe" }
         val isSmallClass = students.size < 22
         fun scoringHistory(assignments: List<DeskAssignment>) = SeatMapOptimizer.rotationScoringHistory(
-            history, profiles, assignments.filter { it.seats > 0 }.map { it.row }.distinct().size, rotation
+            history, profiles, assignments.filter { it.seats > 0 }.mapTo(mutableSetOf()) { it.row }, rotation, rowResets
         )
         val baseSeed = kotlin.random.Random.nextLong()
 
@@ -205,15 +239,15 @@ class SeatMapRepository(private val api: ApiClient? = null) {
             ids.size == students.size && ids.toSet() == expectedIds &&
                 (expectedSlots == null || proposal.assignments.filter { it.seats > 0 }
                     .map { Triple(it.row, it.column, it.seats) }.toSet() == expectedSlots) &&
-                SeatMapOptimizer.rowRotationViolations(proposal.assignments.filter { it.seats > 0 }, profiles, history, rotation).isEmpty() &&
+                SeatMapOptimizer.rowRotationViolations(proposal.assignments.filter { it.seats > 0 }, profiles, history, rotation, rowResets).isEmpty() &&
                 SeatMapOptimizer.recentCompanionViolations(proposal.assignments, history, rotation.companionWaitMaps).isEmpty() &&
                 !SeatMapOptimizer.scoreLayout(proposal.assignments, profiles, ratings, socialPreferences,
-                    history, weights, isSmallClass, disciplinePairs).hasForbiddenPair
+                    scoringHistory(proposal.assignments), weights, isSmallClass, disciplinePairs).hasForbiddenPair
         }
         var incumbentProposal = reusable.map { proposal ->
             proposal.copy(
                 totalScore = SeatMapOptimizer.scoreLayout(proposal.assignments, profiles, ratings,
-                    socialPreferences, history, weights, isSmallClass, disciplinePairs).total,
+                    socialPreferences, scoringHistory(proposal.assignments), weights, isSmallClass, disciplinePairs).total,
                 satisfaction = SeatMapOptimizer.voteSatisfaction(proposal.assignments, socialPreferences)
             )
         }.minWithOrNull(SeatMapRanking.bestFirst)
@@ -244,7 +278,8 @@ class SeatMapRepository(private val api: ApiClient? = null) {
                 slots = slots,
                 // Alternate fresh starts with refinement of the best layout found so far.
                 initialLayout = if (i % 2 == 1) incumbent else null,
-                rotation = rotation
+                rotation = rotation,
+                rowResets = rowResets
             )
             val geometry = generated.map { Triple(it.row, it.column, it.seats) }
             if (geometry != neighborhoodGeometry) {
@@ -267,7 +302,7 @@ class SeatMapRepository(private val api: ApiClient? = null) {
                     generated.map { Triple(it.row, it.column, it.seats) }
                 if (matchingGeometry) {
                     val repaired = SeatMapOptimizer.improveDeskNeighborhood(origin, indices,
-                        profiles, ratings, socialPreferences, history, weights, isSmallClass, disciplinePairs, rotation = rotation)
+                        profiles, ratings, socialPreferences, history, weights, isSmallClass, disciplinePairs, rotation = rotation, rowResets = rowResets)
                     fun total(map: List<circolareplus.algorithms.DeskAssignment>) =
                         SeatMapOptimizer.scoreLayout(map, profiles, ratings, socialPreferences, scoringHistory(map),
                             weights, isSmallClass, disciplinePairs).total
