@@ -138,6 +138,15 @@ class AssistantProviderModelTest {
         }
     }
 
+    @Test
+    fun geminiHeliumExposesAllFiveReasoningLevels() {
+        val expected = listOf("minimal", "low", "medium", "high", "xhigh")
+        assertEquals(expected, geminiReasoningLevels("gemini-helium"))
+        assertEquals(expected, geminiReasoningLevels("gemini-4-helium"))
+        assertEquals(expected, geminiReasoningLevels("gemini-helium-001"))
+        assertEquals(expected, geminiReasoningLevels("gemini-4-helium-preview"))
+    }
+
     private fun client(engine: MockEngine) = HttpClient(engine) {
         install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
         install(HttpRequestRetry) { maxRetries = 0 }

@@ -61,7 +61,9 @@ data class AssistantMessage(
     /** Structured read observations, persisted with this turn for contextual follow-ups. */
     val readContext: String = "",
     /** Sintesi breve del ragionamento / passaggi eseguiti, richiamabile cliccando sulla riga stato. */
-    val reasoningSummary: String = ""
+    val reasoningSummary: String = "",
+    /** Durata complessiva dell'elaborazione in secondi (opzionale, retrocompatibile). */
+    val reasoningSeconds: Int? = null
 )
 
 /** Confirmation belongs to an assistant preview and to the account that requested it. */

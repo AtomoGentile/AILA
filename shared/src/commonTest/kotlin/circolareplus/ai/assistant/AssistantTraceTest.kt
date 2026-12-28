@@ -64,4 +64,29 @@ class AssistantTraceTest {
         assertEquals("AILA sta elaborando", assistantState.displayTitle)
         assertEquals("Chiedo a gemini-4-hydrogen…", assistantState.displayDetail)
     }
+
+    @Test
+    fun parsesMarkdownReasoningHeadingsAndFormatsDuration() {
+        val blocks = parseReasoningBlocks(
+            """
+            **Evaluating Additional Physics Circular Events**
+
+            Checking Circular No. 95 for Wednesday.
+
+            **Verifying Dates**
+            All dates match.
+            """.trimIndent()
+        )
+        assertEquals(
+            listOf(
+                ReasoningBlock.Heading("Evaluating Additional Physics Circular Events"),
+                ReasoningBlock.Body("Checking Circular No. 95 for Wednesday."),
+                ReasoningBlock.Heading("Verifying Dates"),
+                ReasoningBlock.Body("All dates match.")
+            ),
+            blocks
+        )
+        assertEquals("8s", formatReasoningDuration(8))
+        assertEquals("1m 05s", formatReasoningDuration(65))
+    }
 }

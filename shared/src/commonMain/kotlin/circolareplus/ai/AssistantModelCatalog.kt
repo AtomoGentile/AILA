@@ -37,6 +37,7 @@ private val effortValues = listOf("none", "minimal", "low", "medium", "high", "x
 
 internal fun geminiReasoningLevels(id: String): List<String> = when {
     id == "gemini-3.1-flash-lite-image" -> listOf("minimal", "high")
+    id.matches(Regex("gemini-(?:4-)?helium(?:-.*)?")) -> listOf("minimal") + standardEffort + "xhigh"
     id.matches(Regex("gemini-4-(hydrogen|neon)(?:-.*)?")) -> standardEffort + "xhigh"
     id.matches(Regex("gemini-(4-(carbon|argon)|3\\.[78]-flash|3\\.1-pro-preview)(?:-.*)?")) -> standardEffort
     id.matches(Regex("gemini-(3\\.6-flash|3\\.5-flash(?:-lite)?|3-flash-preview|3\\.1-flash-lite)(?:-.*)?")) ->

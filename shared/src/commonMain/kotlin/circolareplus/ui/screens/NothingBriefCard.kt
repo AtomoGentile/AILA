@@ -50,7 +50,6 @@ internal fun NothingBriefCard(
             Text("Le tue prossime mosse.", color = AppTheme.BackgroundLight, style = MaterialTheme.typography.bodyMedium)
         }
         Column(Modifier.padding(horizontal = NothingSpacing.Edge), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-            if(loading) Text("Aggiornamento in corso…", Modifier.padding(vertical = 20.dp), color = AppTheme.TextMuted)
             if(error != null) {
                 Text(error, Modifier.padding(top = 20.dp), color = AppTheme.TextMuted, style = MaterialTheme.typography.bodyMedium)
                 AilaTextButton(onClick = onRefresh) { Text("Riprova") }
@@ -58,7 +57,7 @@ internal fun NothingBriefCard(
             conflicts.forEach { conflict ->
                 CalendarConflictNotice(conflict, includeDate = true, onClick = { onOpenConflict(conflict) })
             }
-            if(conflicts.isEmpty() && entries.isEmpty() && !loading && error == null) {
+            if(conflicts.isEmpty() && entries.isEmpty() && error == null) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 24.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text("00", color = AppTheme.TextDark, style = nothingDisplayStyle(36,46))

@@ -78,7 +78,6 @@ internal fun AilaBriefCard(
                 }
                 AilaAssistantMark(modifier = Modifier.size(34.dp))
             }
-            if(loading && relevant.isEmpty()) Text("Preparo il tuo riepilogo…", color = soft, style = MaterialTheme.typography.bodyMedium)
             if(error != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(error, Modifier.weight(1f), color = soft, style = MaterialTheme.typography.bodySmall)
                 circolareplus.design.AilaTextButton(onClick = onRefresh, colors = ButtonDefaults.textButtonColors(contentColor = primaryText)) { Text("Riprova") }
@@ -86,7 +85,7 @@ internal fun AilaBriefCard(
             conflicts.forEach { conflict ->
                 CalendarConflictNotice(conflict, includeDate = true, onClick = { onOpenConflict(conflict) })
             }
-            if(conflicts.isEmpty() && relevant.isEmpty() && !loading && error == null) {
+            if(conflicts.isEmpty() && relevant.isEmpty() && error == null) {
                 Text("Sei in pari. Qui troverai novità, risposte e cose da fare per te.", color = soft, style = MaterialTheme.typography.bodyMedium)
             }
             AnimatedBriefItems(visible, spacing = 18.dp) { _, item ->

@@ -86,7 +86,6 @@ internal fun NothingHomeScreen(
                     CalendarConflictNotice(conflict, includeDate = true, onClick = { actions.openEvent(conflict.first) })
                 }
                 when {
-                    briefLoading && briefItems.isEmpty() -> Text("Aggiornamento…",color=AppTheme.TextMuted)
                     briefError != null -> {
                         Text(briefError,color=AppTheme.TextMuted,style=MaterialTheme.typography.bodyMedium)
                         AilaTextButton(onRefreshBrief) {Text("Riprova")}

@@ -2,9 +2,16 @@ package circolareplus.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -12,6 +19,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -56,6 +65,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -72,6 +82,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -85,11 +96,14 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,6 +119,9 @@ import circolareplus.ai.assistant.AssistantConversation
 import circolareplus.ai.assistant.AssistantMessage
 import circolareplus.ai.assistant.AssistantSource
 import circolareplus.ai.assistant.AssistantSourceKind
+import circolareplus.ai.assistant.ReasoningBlock
+import circolareplus.ai.assistant.formatReasoningDuration
+import circolareplus.ai.assistant.parseReasoningBlocks
 import circolareplus.design.AilaAssistantWave
 import circolareplus.design.AilaDuration
 import circolareplus.design.AilaLogoTile
@@ -1018,10 +1035,15 @@ private fun AssistantResponseBlock(
     var reasoningExpanded by remember(message.id) { mutableStateOf(false) }
     val reasoningChevron by animateFloatAsState(
         targetValue = if (reasoningExpanded) 90f else 0f,
-        animationSpec = tween(180),
+        animationSpec = if (AppTheme.reduceMotion) tween(0) else spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "reasoningChevron"
     )
     val formattedText = remember(message.text) { formatAssistantText(message.text) }
+    val reasoningLabel = remember(message.reasoningSeconds) {
+        val secs = message.reasoningSeconds
+        if (secs != null && secs > 0) "Ragionamento · ${formatReasoningDuration(secs)}"
+        else "Ragionamento"
+    }
 
     if (arriving) {
         LaunchedEffect(message.id) {
@@ -1032,7 +1054,7 @@ private fun AssistantResponseBlock(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.padding(bottom = 8.dp),
+            modifier = Modifier.padding(bottom = if (message.reasoningSummary.isNotBlank()) 6.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1043,43 +1065,69 @@ private fun AssistantResponseBlock(
                 color = palette.inkMuted
             )
             message.modelLabel?.takeIf { it.isNotBlank() }?.let { model ->
-                Text(model, color = palette.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            }
-            if (message.reasoningSummary.isNotBlank()) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Button) { reasoningExpanded = !reasoningExpanded }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Text(
-                        text = "Ragionamento",
-                        style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                        color = palette.inkFaint
-                    )
-                    AppIcons.ChevronRight(
-                        modifier = Modifier
-                            .size(11.dp)
-                            .graphicsLayer { rotationZ = reasoningChevron },
-                        color = palette.inkFaint
-                    )
-                }
+                Text(
+                    text = model,
+                    color = palette.inkFaint,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
             }
         }
 
         if (message.reasoningSummary.isNotBlank()) {
+            val pillShape = RoundedCornerShape(100.dp)
+            Row(
+                modifier = Modifier
+                    .padding(bottom = if (reasoningExpanded) 8.dp else 10.dp)
+                    .clip(pillShape)
+                    .background(
+                        if (reasoningExpanded) palette.elevatedBg.copy(alpha = 0.85f)
+                        else palette.pillBg.copy(alpha = 0.55f)
+                    )
+                    .ailaPressable(pressedScale = 0.96f) { reasoningExpanded = !reasoningExpanded }
+                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                    .semantics {
+                        contentDescription = if (reasoningExpanded) "$reasoningLabel. Nascondi" else "$reasoningLabel. Mostra"
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(
+                            if (reasoningExpanded) palette.accent else palette.inkFaint.copy(alpha = 0.7f),
+                            CircleShape
+                        )
+                )
+                Text(
+                    text = reasoningLabel,
+                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                    color = if (reasoningExpanded) palette.ink else palette.inkMuted
+                )
+                AppIcons.ChevronRight(
+                    modifier = Modifier
+                        .size(11.dp)
+                        .graphicsLayer { rotationZ = reasoningChevron },
+                    color = if (reasoningExpanded) palette.inkMuted else palette.inkFaint
+                )
+            }
+
             AnimatedVisibility(
                 visible = reasoningExpanded,
-                enter = expandVertically(tween(200)) + fadeIn(tween(180)),
-                exit = shrinkVertically(tween(160)) + fadeOut(tween(140))
+                enter = if (AppTheme.reduceMotion) fadeIn(tween(0))
+                    else expandVertically(spring(dampingRatio = 0.86f, stiffness = 360f)) + fadeIn(tween(220)),
+                exit = if (AppTheme.reduceMotion) fadeOut(tween(0))
+                    else shrinkVertically(spring(dampingRatio = 0.9f, stiffness = 420f)) + fadeOut(tween(150))
             ) {
                 AssistantReasoningPanel(
                     steps = emptyList(),
                     reasoning = message.reasoningSummary,
                     palette = palette,
-                    modifier = Modifier.padding(bottom = 10.dp)
+                    isActive = false,
+                    modifier = Modifier.padding(bottom = 12.dp)
                 )
             }
         }
@@ -1239,9 +1287,16 @@ private fun AssistantThinkingRow(
     onStop: (() -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var elapsedSeconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1_000L)
+            elapsedSeconds++
+        }
+    }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
-        animationSpec = tween(180),
+        animationSpec = if (AppTheme.reduceMotion) tween(0) else spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "thinkingChevron"
     )
     val fallbackLabel = when (phase) {
@@ -1254,10 +1309,35 @@ private fun AssistantThinkingRow(
     }
     val phaseLabel = liveStatus?.takeIf { it.isNotBlank() } ?: fallbackLabel
 
+    val shimmerOffset = if (AppTheme.reduceMotion) 0.5f else {
+        val transition = rememberInfiniteTransition(label = "thinkingShimmer")
+        transition.animateFloat(
+            initialValue = -0.6f,
+            targetValue = 1.6f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "thinkingShimmerOffset"
+        ).value
+    }
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(
+            palette.inkMuted.copy(alpha = 0.72f),
+            palette.ink,
+            palette.inkMuted.copy(alpha = 0.72f)
+        ),
+        start = Offset(shimmerOffset * 320f - 100f, 0f),
+        end = Offset(shimmerOffset * 320f + 100f, 0f)
+    )
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
+            .animateContentSize(
+                if (AppTheme.reduceMotion) tween(0) else spring(dampingRatio = 0.86f, stiffness = 360f)
+            )
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1267,9 +1347,13 @@ private fun AssistantThinkingRow(
             Row(
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Button) { expanded = !expanded }
-                    .padding(vertical = 4.dp, horizontal = 2.dp)
+                    .clip(RoundedCornerShape(100.dp))
+                    .background(
+                        if (expanded) palette.elevatedBg.copy(alpha = 0.8f)
+                        else Color.Transparent
+                    )
+                    .ailaPressable(pressedScale = 0.97f) { expanded = !expanded }
+                    .padding(horizontal = if (expanded) 10.dp else 4.dp, vertical = 6.dp)
                     .semantics {
                         contentDescription = if (expanded) {
                             "$phaseLabel. Nascondi ragionamento"
@@ -1278,23 +1362,48 @@ private fun AssistantThinkingRow(
                         }
                     },
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                AilaAssistantWave(active = true, size = 24.dp)
-                Text(
-                    text = phaseLabel,
-                    style = TextStyle(fontSize = 14.5.sp, fontWeight = FontWeight.Medium),
-                    color = palette.inkMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .ailaPulse()
-                        .clearAndSetSemantics { }
-                )
+                AilaAssistantWave(active = true, size = 22.dp)
+                AnimatedContent(
+                    targetState = phaseLabel,
+                    transitionSpec = {
+                        if (AppTheme.reduceMotion) {
+                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        } else {
+                            (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 3 }) togetherWith
+                                (fadeOut(tween(150)) + slideOutVertically(tween(150)) { -it / 3 })
+                        }
+                    },
+                    modifier = Modifier.weight(1f, fill = false),
+                    label = "thinkingPhaseText"
+                ) { label ->
+                    Text(
+                        text = label,
+                        style = TextStyle(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            brush = shimmerBrush
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clearAndSetSemantics { }
+                    )
+                }
+                if (elapsedSeconds > 0) {
+                    Text(
+                        text = formatReasoningDuration(elapsedSeconds),
+                        style = TextStyle(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Normal,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = palette.inkFaint
+                    )
+                }
                 AppIcons.ChevronRight(
                     modifier = Modifier
-                        .size(12.dp)
+                        .size(11.dp)
                         .graphicsLayer { rotationZ = chevronRotation },
                     color = palette.inkFaint
                 )
@@ -1302,26 +1411,30 @@ private fun AssistantThinkingRow(
             if (onStop != null) {
                 Text(
                     text = "Interrompi",
-                    style = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
-                    color = palette.inkFaint,
+                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                    color = palette.inkMuted,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Button, onClick = onStop)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(100.dp))
+                        .background(palette.pillBg.copy(alpha = 0.6f))
+                        .ailaPressable(pressedScale = 0.95f, onClick = onStop)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
         }
 
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(tween(200)) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(160)) + fadeOut(tween(140))
+            enter = if (AppTheme.reduceMotion) fadeIn(tween(0))
+                else expandVertically(spring(dampingRatio = 0.86f, stiffness = 360f)) + fadeIn(tween(220)),
+            exit = if (AppTheme.reduceMotion) fadeOut(tween(0))
+                else shrinkVertically(spring(dampingRatio = 0.9f, stiffness = 420f)) + fadeOut(tween(150))
         ) {
             AssistantReasoningPanel(
                 steps = steps,
                 reasoning = reasoning,
                 palette = palette,
-                modifier = Modifier.padding(top = 6.dp, start = 4.dp)
+                isActive = true,
+                modifier = Modifier.padding(top = 8.dp)
             )
         }
     }
@@ -1332,71 +1445,239 @@ private fun AssistantReasoningPanel(
     steps: List<String>,
     reasoning: String,
     palette: AssistantSurfacePalette,
+    isActive: Boolean,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
-    LaunchedEffect(reasoning.length, steps.size) {
-        if (scrollState.maxValue > 0) {
-            scrollState.scrollTo(scrollState.maxValue)
+    val blocks = remember(reasoning) { parseReasoningBlocks(reasoning) }
+    val hasContent = steps.isNotEmpty() || blocks.isNotEmpty()
+
+    // Live streaming follows the newest reasoning line; completed messages stay at the top.
+    LaunchedEffect(isActive, reasoning.length, steps.size) {
+        if (isActive && scrollState.maxValue > 0) {
+            if (AppTheme.reduceMotion) scrollState.scrollTo(scrollState.maxValue)
+            else scrollState.animateScrollTo(scrollState.maxValue, tween(220, easing = FastOutSlowInEasing))
         }
     }
-    val hasContent = steps.isNotEmpty() || reasoning.isNotBlank()
-    val barColor = palette.accent.copy(alpha = 0.45f)
+
+    val pulseAlpha = if (!isActive || AppTheme.reduceMotion) 1f else {
+        val transition = rememberInfiniteTransition(label = "reasoningDotPulse")
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "reasoningDotAlpha"
+        ).value
+    }
+
+    val surfaceColor = palette.elevatedBg.copy(alpha = if (AppTheme.isDarkMode) 0.55f else 0.72f)
+    val railColor = palette.inkFaint.copy(alpha = 0.28f)
+    val panelShape = RoundedCornerShape(16.dp)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.elevatedBg.copy(alpha = 0.7f))
-            .border(1.dp, palette.hairline, RoundedCornerShape(14.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .drawBehindStripe(barColor)
+            .clip(panelShape)
+            .background(surfaceColor)
+            .border(
+                width = 0.75.dp,
+                color = palette.hairline.copy(alpha = if (AppTheme.isDarkMode) 0.6f else 0.8f),
+                shape = panelShape
+            )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 180.dp)
+                .heightIn(max = 220.dp)
                 .verticalScroll(scrollState)
-                .padding(start = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (!hasContent) {
-                Text(
-                    text = "In attesa dei passaggi del modello…",
-                    style = TextStyle(fontSize = 12.5.sp, lineHeight = 18.sp),
-                    color = palette.inkFaint
-                )
-            } else {
-                steps.forEach { step ->
-                    Text(
-                        text = "• $step",
-                        style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium),
-                        color = palette.inkMuted
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .graphicsLayer { alpha = pulseAlpha }
+                            .background(palette.accent, CircleShape)
                     )
-                }
-                if (reasoning.isNotBlank()) {
                     Text(
-                        text = reasoning,
+                        text = "In attesa dei primi passaggi del modello…",
                         style = TextStyle(fontSize = 12.5.sp, lineHeight = 18.sp),
                         color = palette.inkFaint
                     )
                 }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .drawReasoningRail(railColor)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        steps.forEachIndexed { index, step ->
+                            val isLast = index == steps.lastIndex && blocks.isEmpty() && isActive
+                            ReasoningTimelineItem(
+                                dotColor = if (isLast) palette.accent else palette.inkFaint.copy(alpha = 0.55f),
+                                dotAlpha = if (isLast) pulseAlpha else 1f
+                            ) {
+                                Text(
+                                    text = step,
+                                    style = TextStyle(
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 17.sp,
+                                        fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
+                                    color = if (isLast) palette.ink else palette.inkMuted
+                                )
+                            }
+                        }
+
+                        blocks.forEachIndexed { index, block ->
+                            val isLastBlock = index == blocks.lastIndex && isActive
+                            when (block) {
+                                is ReasoningBlock.Heading -> {
+                                    ReasoningTimelineItem(
+                                        dotColor = if (isLastBlock) palette.accent else palette.inkFaint.copy(alpha = 0.65f),
+                                        dotAlpha = if (isLastBlock) pulseAlpha else 1f,
+                                        modifier = Modifier.padding(top = if (index > 0 || steps.isNotEmpty()) 4.dp else 0.dp)
+                                    ) {
+                                        Text(
+                                            text = block.text,
+                                            style = TextStyle(
+                                                fontSize = 13.sp,
+                                                lineHeight = 18.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = palette.inkMuted
+                                        )
+                                    }
+                                }
+                                is ReasoningBlock.Body -> {
+                                    Text(
+                                        text = formatReasoningInline(block.text, palette.inkMuted),
+                                        style = TextStyle(fontSize = 12.5.sp, lineHeight = 18.5.sp),
+                                        color = palette.inkFaint,
+                                        modifier = Modifier.padding(start = 18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
+        }
+
+        // Soft fade edges so scrolled reasoning text never looks abruptly clipped.
+        val edgeColor = palette.elevatedBg
+        if (scrollState.canScrollBackward) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(22.dp)
+                    .background(Brush.verticalGradient(listOf(edgeColor.copy(alpha = 0.92f), Color.Transparent)))
+            )
+        }
+        if (scrollState.canScrollForward) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, edgeColor.copy(alpha = 0.92f))))
+            )
         }
     }
 }
 
-private fun Modifier.drawBehindStripe(color: Color): Modifier = this.then(
+@Composable
+private fun ReasoningTimelineItem(
+    dotColor: Color,
+    dotAlpha: Float = 1f,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .size(6.dp)
+                .graphicsLayer { alpha = dotAlpha }
+                .background(dotColor, CircleShape)
+        )
+        Box(modifier = Modifier.weight(1f)) {
+            content()
+        }
+    }
+}
+
+private fun Modifier.drawReasoningRail(color: Color): Modifier = this.then(
     Modifier.drawWithCache {
         onDrawBehind {
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(0f, 1.dp.toPx()),
-                size = Size(2.dp.toPx(), (size.height - 2.dp.toPx()).coerceAtLeast(12.dp.toPx())),
-                cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-            )
+            val x = 2.5.dp.toPx()
+            val top = 9.dp.toPx()
+            val bottom = (size.height - 8.dp.toPx()).coerceAtLeast(top)
+            if (bottom > top) {
+                drawLine(
+                    color = color,
+                    start = Offset(x, top),
+                    end = Offset(x, bottom),
+                    strokeWidth = 1.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
         }
     }
 )
+
+private fun formatReasoningInline(raw: String, strongColor: Color): AnnotatedString = buildAnnotatedString {
+    var i = 0
+    while (i < raw.length) {
+        when {
+            raw.startsWith("**", i) -> {
+                val end = raw.indexOf("**", i + 2)
+                if (end > i + 2) {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = strongColor)) {
+                        append(raw.substring(i + 2, end))
+                    }
+                    i = end + 2
+                } else {
+                    append("**")
+                    i += 2
+                }
+            }
+            raw[i] == '`' -> {
+                val end = raw.indexOf('`', i + 1)
+                if (end > i + 1) {
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = strongColor)) {
+                        append(raw.substring(i + 1, end))
+                    }
+                    i = end + 1
+                } else {
+                    append('`')
+                    i++
+                }
+            }
+            else -> {
+                append(raw[i])
+                i++
+            }
+        }
+    }
+}
 
 @Composable
 private fun AssistantErrorCard(text: String, palette: AssistantSurfacePalette) {

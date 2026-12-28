@@ -134,3 +134,49 @@ internal class AssistantTraceBuffer {
         return _steps.joinToString("\n") { "• $it" }
     }
 }
+
+/**
+ * Un blocco strutturato del ragionamento del modello (es. titolo di sezione `**...**`
+ * oppure paragrafo di pensiero). Evita di mostrare gli asterischi Markdown grezzi nella UI.
+ */
+internal sealed class ReasoningBlock {
+    data class Heading(val text: String) : ReasoningBlock()
+    data class Body(val text: String) : ReasoningBlock()
+}
+
+internal fun parseReasoningBlocks(raw: String): List<ReasoningBlock> {
+    if (raw.isBlank()) return emptyList()
+    val result = mutableListOf<ReasoningBlock>()
+    val headingRegex = Regex("""^\*\*(.+?)\*\*:?\s*$""")
+    raw.replace("\r\n", "\n")
+        .split(Regex("""\n{2,}"""))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .forEach { paragraph ->
+            val lines = paragraph.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.isEmpty()) return@forEach
+            val bodyBuffer = mutableListOf<String>()
+            fun flushBody() {
+                if (bodyBuffer.isNotEmpty()) {
+                    result += ReasoningBlock.Body(bodyBuffer.joinToString("\n"))
+                    bodyBuffer.clear()
+                }
+            }
+            for (line in lines) {
+                val match = headingRegex.matchEntire(line)
+                if (match != null) {
+                    flushBody()
+                    result += ReasoningBlock.Heading(match.groupValues[1].trim())
+                } else {
+                    bodyBuffer += line
+                }
+            }
+            flushBody()
+        }
+    return result
+}
+
+internal fun formatReasoningDuration(seconds: Int): String = when {
+    seconds < 60 -> "${seconds}s"
+    else -> "${seconds / 60}m ${(seconds % 60).toString().padStart(2, '0')}s"
+}

@@ -1672,6 +1672,7 @@ fun MainAppShell(
         assistantAttachments.remove(conversationId)
         pendingAssistantConversations += conversationId
         val traceBuffer = AssistantTraceBuffer()
+        val requestStartedAt = currentTimeMillis()
         assistantTraceStatus[conversationId] = if (requestedMode == AssistantMode.GENERAL) "Leggo il contesto…" else "Preparo la risposta…"
         assistantTraceSteps[conversationId] = emptyList()
         assistantTraceReasoning[conversationId] = ""
@@ -1832,6 +1833,7 @@ fun MainAppShell(
                         .forEach { cancelAssistantAction(it.id, conversationId, it.actionPlan) }
                 }
                 val savedReasoning = reply.reasoningSummary.ifBlank { traceBuffer.buildSummary() }
+                val elapsedSeconds = ((currentTimeMillis() - requestStartedAt) / 1000L).toInt().takeIf { it > 0 }
                 assistantAgentPhases.remove(conversationId)
                 delay(140)
                 assistantMessageCounter++
@@ -1848,7 +1850,8 @@ fun MainAppShell(
                         actionStatus = if (verifiedPlan != null) AssistantActionStatus.AWAITING_CONFIRMATION else null,
                         awaitingActionInput = reply.awaitingActionInput,
                         readContext = circolareplus.ai.assistant.AssistantReadTools.boundedEvidence(reply.readContext),
-                        reasoningSummary = savedReasoning
+                        reasoningSummary = savedReasoning,
+                        reasoningSeconds = elapsedSeconds
                     )
                 )
                 AnalysisActivity.notifyAssistantFinished(
