@@ -149,7 +149,13 @@ fun SeatMapScreen(
         onDeleteMap = onDeletePublishedMap,
         onClearHistory = onClearPublishedHistory,
         onHistoryChanged = onPublishedHistoryChanged,
-        onDismiss = { showHistory = false }
+        onDismiss = { showHistory = false },
+        onRequestManualReset = if (isRepresentative && onRequestRotationReset != null) {
+            {
+                showHistory = false
+                showResetDialog = true
+            }
+        } else null
     )
     if (showExportDialog && onExportPdfMode != null) {
         SeatMapPdfExportDialog(
@@ -435,14 +441,7 @@ fun SeatMapScreen(
                 SeatMapRotationSettings(
                     load = loadRotationPolicy,
                     save = onSaveRotationPolicy,
-                    generating = isGeneratingProposals,
-                    onRequestManualReset = onRequestRotationReset?.let { { showResetDialog = true } },
-                    onOpenSimulation = onOpenSimulation?.let { open ->
-                        {
-                            showManagement = false
-                            open()
-                        }
-                    }
+                    generating = isGeneratingProposals
                 )
                 if (rotationResetRequests.isNotEmpty() && onApproveRotationReset != null && onRejectRotationReset != null) {
                     Spacer(Modifier.height(AppTheme.Space12))
@@ -541,6 +540,17 @@ fun SeatMapScreen(
                     onUseCurrentResult?.let { useResult ->
                         AilaTextButton(onClick = useResult) { Text("Usa questo risultato") }
                     }
+                    Spacer(Modifier.height(AppTheme.Space12))
+                }
+                if (onOpenSimulation != null && !isGeneratingProposals) {
+                    circolareplus.design.AilaSecondaryButton(
+                        text = "Simula mesi futuri",
+                        onClick = {
+                            showManagement = false
+                            onOpenSimulation()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Spacer(Modifier.height(AppTheme.Space12))
                 }
                 AilaPrimaryButton(
@@ -1308,9 +1318,7 @@ private fun StepperButton(text: String, description: String, enabled: Boolean, o
 private fun SeatMapRotationSettings(
     load: suspend () -> SeatMapRotationPolicy,
     save: suspend (SeatMapRotationPolicy) -> SeatMapRotationPolicy,
-    generating: Boolean,
-    onRequestManualReset: (() -> Unit)? = null,
-    onOpenSimulation: (() -> Unit)? = null
+    generating: Boolean
 ) {
     var saved by remember { mutableStateOf<SeatMapRotationPolicy?>(null) }
     var rows by remember { mutableStateOf("") }
@@ -1379,24 +1387,6 @@ private fun SeatMapRotationSettings(
                         }
                     }
                 )
-            }
-            if (onRequestManualReset != null || onOpenSimulation != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (onRequestManualReset != null) {
-                        AilaTextButton(onClick = onRequestManualReset, enabled = !generating) {
-                            Text("Reset manuale file")
-                        }
-                    }
-                    if (onOpenSimulation != null) {
-                        AilaTextButton(onClick = onOpenSimulation, enabled = !generating) {
-                            Text("Simula mesi futuri")
-                        }
-                    }
-                }
             }
         }
     }

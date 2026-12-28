@@ -31,7 +31,8 @@ fun SeatMapHistoryDialog(
     onDeleteMap: suspend (String) -> Unit,
     onClearHistory: suspend () -> Unit,
     onHistoryChanged: (List<PublishedSeatMap>) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onRequestManualReset: (() -> Unit)? = null
 ) {
     var editing by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
@@ -43,6 +44,7 @@ fun SeatMapHistoryDialog(
     var selected by remember { mutableStateOf<PublishedSeatMap?>(null) }
     var pendingDelete by remember { mutableStateOf<PublishedSeatMap?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmManualReset by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -205,6 +207,13 @@ fun SeatMapHistoryDialog(
                                 }
                             }
                         }
+                        if (canManage && onRequestManualReset != null) item {
+                            AilaSecondaryButton(
+                                text = "Azzera rotazione file (reset manuale)",
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { if (!deleting) confirmManualReset = true }
+                            )
+                        }
                         if (canManage && history.isNotEmpty()) item {
                             AilaDestructiveButton(
                                 text = if (deleting) "Eliminazione in corso…" else "Elimina storico mappe",
@@ -289,6 +298,17 @@ fun SeatMapHistoryDialog(
                 confirmLabel = "Elimina"
             )
         }
+        if (confirmManualReset && onRequestManualReset != null) AilaConfirmDialog(
+            title = "Azzerare la rotazione delle file?",
+            message = "Stai per aprire la richiesta di reset manuale del ciclo delle file per uno o più studenti. " +
+                "Lo storico dei compagni di banco resterà invariato e il reset avrà effetto solo dopo le firme di 2 Rappresentanti e 1 Guardia di Sicurezza.",
+            onDismiss = { confirmManualReset = false },
+            onConfirm = {
+                confirmManualReset = false
+                onRequestManualReset()
+            },
+            confirmLabel = "Continua"
+        )
         if (confirmClear) AilaConfirmDialog(
             title = "Eliminare lo storico?",
             message = "Tutte le mappe dell'archivio, compresa quella attualmente pubblicata, saranno eliminate. " +
