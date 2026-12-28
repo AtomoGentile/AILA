@@ -1,14 +1,26 @@
 package circolareplus.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -21,6 +33,13 @@ import circolareplus.util.civilFromEpochMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.time.Instant
+
+private sealed interface HistoryViewState {
+    data object Loading : HistoryViewState
+    data class Error(val message: String) : HistoryViewState
+    data object List : HistoryViewState
+    data class Detail(val map: PublishedSeatMap) : HistoryViewState
+}
 
 /** Pubblicazioni condivise; soltanto i rappresentanti possono eliminarle. */
 @Composable
@@ -48,6 +67,18 @@ fun SeatMapHistoryDialog(
     var deleting by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    val transition = remember { MutableTransitionState(false).apply { targetState = true } }
+    val close = { if (!deleting) transition.targetState = false }
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val setTabBarVisible by rememberUpdatedState(LocalFloatingTabBarVisibility.current)
+    DisposableEffect(Unit) {
+        setTabBarVisible(false)
+        onDispose { setTabBarVisible(true) }
+    }
+    LaunchedEffect(transition.isIdle, transition.currentState, transition.targetState) {
+        if (transition.isIdle && !transition.currentState && !transition.targetState) currentOnDismiss()
+    }
 
     fun deletePublication(map: PublishedSeatMap?) {
         if (!canManage || deleting) return
@@ -86,165 +117,254 @@ fun SeatMapHistoryDialog(
             loading = false
         }
     }
-    val back: () -> Unit = { if (!deleting) { if (selected != null) selected = null else onDismiss() } }
-    Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(color = AppTheme.FullScreenDialogSurface, modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize().appSafeDrawingPadding()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12)
+    val back: () -> Unit = { if (!deleting) { if (selected != null) selected = null else close() } }
+    val viewState: HistoryViewState = when {
+        loading -> HistoryViewState.Loading
+        error != null -> HistoryViewState.Error(error.orEmpty())
+        selected != null -> HistoryViewState.Detail(selected!!)
+        else -> HistoryViewState.List
+    }
+    Dialog(
+        onDismissRequest = back,
+        properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            AnimatedVisibility(
+                visibleState = transition,
+                modifier = Modifier.fillMaxSize(),
+                enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec())
+                    else slideInVertically(ailaMoveSpec(AilaDuration.Standard)) { it } + fadeIn(ailaFadeSpec(AilaDuration.Quick)),
+                exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                    else slideOutVertically(ailaMoveSpec(AilaDuration.Quick)) { it } + fadeOut(ailaFadeSpec(AilaDuration.Quick))
+            ) {
+                val glass = AppTheme.isGlass
+                Surface(
+                    color = if (glass) AppTheme.GlassBase else AppTheme.FullScreenDialogSurface,
+                    modifier = Modifier.fillMaxSize().semantics { paneTitle = "Storico mappe" }
                 ) {
-                    AilaIconButton(contentDescription = "Indietro", enabled = !deleting, onClick = back) { tint ->
-                        AppIcons.ChevronLeft(color = tint)
-                    }
-                    Text(
-                        if (selected == null) "Storico mappe" else "Mappa pubblicata",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = AppTheme.TextDark,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (canManage) circolareplus.design.AilaTextButton(onClick = { creating = true; editing = true }, enabled = !loading && !deleting) { Text("Aggiungi") }
-                    if (selected != null && canManage) circolareplus.design.AilaTextButton(onClick = { creating = false; editing = true }, enabled = !deleting) { Text("Modifica") }
-                    if (selected == null) AilaIconButton(
-                        contentDescription = "Aggiorna storico", enabled = !loading && !deleting,
-                        onClick = { refresh++ }
-                    ) { tint -> AppIcons.Refresh(color = tint) }
-                    if (selected != null && canManage) AilaIconButton(
-                        contentDescription = "Elimina questa mappa", enabled = !loading && !deleting,
-                        onClick = { pendingDelete = selected }
-                    ) { tint -> AppIcons.Trash(color = tint) }
-                }
-                if (deleting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = AppTheme.PrimaryBlue)
-                actionError?.let { message ->
-                    Text(message, color = AppTheme.TintRedInk,
-                        modifier = Modifier.padding(horizontal = AppTheme.Space16, vertical = AppTheme.Space8))
-                }
-                val entry = selected
-                when {
-                    loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        circolareplus.design.AilaCircularProgress(color = AppTheme.PrimaryBlue)
-                    }
-                    error != null -> Column(
-                        Modifier.fillMaxWidth().padding(AppTheme.Space24),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(AppTheme.Space16)
+                    Column(
+                        modifier = Modifier.fillMaxSize()
+                            .then(if (glass) Modifier.ailaGlassBackdrop() else Modifier)
+                            .appSafeDrawingPadding()
                     ) {
-                        Text(error.orEmpty(), color = AppTheme.TextMuted)
-                        AilaPrimaryButton(text = "Riprova", onClick = { refresh++ })
-                    }
-                    entry != null -> {
-                        var perspective by remember(entry.id) { mutableStateOf(circolareplus.platform.SeatMapPerspective.STUDENT) }
-                        Text(
-                            "Pubblicata il ${publicationLabel(entry.publishedAt)}",
-                            modifier = Modifier.padding(horizontal = AppTheme.Space16, vertical = AppTheme.Space8),
-                            color = AppTheme.TextMuted, style = MaterialTheme.typography.bodyMedium
-                        )
-                        AilaSegmentedTabs(
-                            labels = listOf("Vista studenti", "Vista prof"),
-                            selectedIndex = if (perspective == circolareplus.platform.SeatMapPerspective.TEACHER) 1 else 0,
-                            onSelect = { index ->
-                                perspective = if (index == 1) circolareplus.platform.SeatMapPerspective.TEACHER
-                                else circolareplus.platform.SeatMapPerspective.STUDENT
-                            },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = AppTheme.Space16)
-                        )
-                        val boardBanner: @Composable () -> Unit = {
-                            Surface(
-                                color = AppTheme.TintBlue,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = AppTheme.Space16, vertical = AppTheme.Space8)
-                            ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12)
+                        ) {
+                            AilaIconButton(contentDescription = "Indietro", enabled = !deleting, onClick = back) { tint ->
+                                AppIcons.ChevronLeft(color = tint)
+                            }
+                            AnimatedContent(
+                                targetState = selected != null,
+                                transitionSpec = {
+                                    fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                },
+                                label = "historyHeaderTitle",
+                                modifier = Modifier.weight(1f)
+                            ) { showingDetail ->
                                 Text(
-                                    if (perspective == circolareplus.platform.SeatMapPerspective.TEACHER) "Lavagna e cattedra · Vista prof" else "Lavagna e cattedra",
-                                    modifier = Modifier.padding(AppTheme.Space12),
-                                    color = AppTheme.TintBlueInk,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    if (showingDetail) "Mappa pubblicata" else "Storico mappe",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = AppTheme.TextDark
                                 )
                             }
-                        }
-                        if (perspective == circolareplus.platform.SeatMapPerspective.STUDENT) boardBanner()
-                        val (columns, cells) = remember(entry.id, perspective) { deskGridCells(entry.assignments, perspective) }
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(columns),
-                            contentPadding = PaddingValues(AppTheme.Space16),
-                            horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12),
-                            verticalArrangement = Arrangement.spacedBy(AppTheme.Space12),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            items(cells.size) { index ->
-                                val desk = cells[index]?.value
-                                when {
-                                    desk == null -> Spacer(Modifier)
-                                    desk.isVacantDesk -> VacantDeskBlankSlot(desk)
-                                    else -> SeatMapDeskCard(desk, studentsMap, showThirdSeat = desk.hasThirdSeat)
-                                }
-                            }
-                        }
-                        if (perspective == circolareplus.platform.SeatMapPerspective.TEACHER) boardBanner()
-                    }
-                    else -> LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(AppTheme.Space16),
-                        verticalArrangement = Arrangement.spacedBy(AppTheme.Space12)
-                    ) {
-                        item {
-                            Text("Solo le mappe pubblicate contano per la rotazione. Le proposte e le modifiche non pubblicate sono escluse.",
-                                color = AppTheme.TextMuted, style = MaterialTheme.typography.bodyMedium)
-                        }
-                        if (history.isEmpty()) item {
-                            Text("Nessuna mappa pubblicata nello storico.", color = AppTheme.TextMuted,
-                                modifier = Modifier.padding(vertical = AppTheme.Space24))
-                        }
-                        if (canManage) {
-                            val orphanIds = history.flatMap { it.assignments }.flatMap { listOfNotNull(it.studentAId, it.studentBId, it.studentCId) }.distinct().filter { it !in studentsMap }
-                            items(orphanIds) { oldId ->
-                                AilaCard {
-                                    Column(Modifier.padding(AppTheme.Space12)) {
-                                        val desk = history.flatMap { it.assignments }.first { oldId in listOfNotNull(it.studentAId, it.studentBId, it.studentCId) }
-                                        Text("Studente non più registrato · fila ${desk.row + 1}, banco ${desk.column + 1}", color = AppTheme.TextMuted)
-                                        circolareplus.design.AilaTextButton(onClick = { relinkId = oldId }) { Text("Collega allo studente registrato di nuovo") }
-                                    }
-                                }
-                            }
-                        }
-                        if (canManage && onRequestManualReset != null) item {
-                            AilaSecondaryButton(
-                                text = "Azzera rotazione file (reset manuale)",
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = { if (!deleting) confirmManualReset = true }
-                            )
-                        }
-                        if (canManage && history.isNotEmpty()) item {
-                            AilaDestructiveButton(
-                                text = if (deleting) "Eliminazione in corso…" else "Elimina storico mappe",
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = { if (!deleting) confirmClear = true }
-                            )
-                        }
-                        items(history, key = { it.id }) { map ->
-                            AilaCard(onClick = if (deleting) null else ({ selected = map })) {
+                            if (canManage) circolareplus.design.AilaTextButton(onClick = { creating = true; editing = true }, enabled = !loading && !deleting) { Text("Aggiungi") }
+                            AnimatedContent(
+                                targetState = selected != null,
+                                transitionSpec = {
+                                    fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                },
+                                label = "historyHeaderActions"
+                            ) { showingDetail ->
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12)
+                                    horizontalArrangement = Arrangement.spacedBy(AppTheme.Space8)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(if (map.mapIndex == 1) "Mappa attuale" else "Mappa precedente ${map.mapIndex - 1}",
-                                            fontWeight = FontWeight.SemiBold, color = AppTheme.TextDark)
-                                        Text(publicationLabel(map.publishedAt), color = AppTheme.TextMuted,
-                                            style = MaterialTheme.typography.bodySmall)
-                                        val occupied = map.assignments.sumOf {
-                                            listOfNotNull(it.studentAId, it.studentBId, it.studentCId).size
-                                        }
-                                        Text("$occupied studenti", color = AppTheme.TextMuted,
-                                            style = MaterialTheme.typography.bodySmall)
-                                    }
-                                    if (canManage) AilaIconButton(
-                                        contentDescription = "Elimina mappa del ${publicationLabel(map.publishedAt)}",
-                                        enabled = !deleting,
-                                        onClick = { pendingDelete = map }
+                                    if (showingDetail && canManage) circolareplus.design.AilaTextButton(
+                                        onClick = { creating = false; editing = true },
+                                        enabled = !deleting
+                                    ) { Text("Modifica") }
+                                    if (!showingDetail) AilaIconButton(
+                                        contentDescription = "Aggiorna storico", enabled = !loading && !deleting,
+                                        onClick = { refresh++ }
+                                    ) { tint -> AppIcons.Refresh(color = tint) }
+                                    if (showingDetail && canManage) AilaIconButton(
+                                        contentDescription = "Elimina questa mappa", enabled = !loading && !deleting,
+                                        onClick = { pendingDelete = selected }
                                     ) { tint -> AppIcons.Trash(color = tint) }
-                                    AppIcons.ChevronRight(color = AppTheme.TextMuted)
+                                }
+                            }
+                        }
+                        if (deleting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = AppTheme.PrimaryBlue)
+                        actionError?.let { message ->
+                            Text(message, color = AppTheme.TintRedInk,
+                                modifier = Modifier.padding(horizontal = AppTheme.Space16, vertical = AppTheme.Space8))
+                        }
+                        AnimatedContent(
+                            targetState = viewState,
+                            contentKey = { state ->
+                                when (state) {
+                                    is HistoryViewState.Detail -> "detail-${state.map.id}"
+                                    is HistoryViewState.Error -> "error"
+                                    HistoryViewState.Loading -> "loading"
+                                    HistoryViewState.List -> "list"
+                                }
+                            },
+                            transitionSpec = {
+                                val openingDetail = targetState is HistoryViewState.Detail && initialState !is HistoryViewState.Detail
+                                val closingDetail = initialState is HistoryViewState.Detail && targetState !is HistoryViewState.Detail
+                                when {
+                                    openingDetail -> ailaPushTransition(forward = true)
+                                    closingDetail -> ailaPushTransition(forward = false)
+                                    else -> ailaTabTransition()
+                                }
+                            },
+                            label = "seatMapHistoryBody",
+                            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                        ) { state ->
+                            when (state) {
+                                HistoryViewState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    circolareplus.design.AilaCircularProgress(color = AppTheme.PrimaryBlue)
+                                }
+                                is HistoryViewState.Error -> Column(
+                                    Modifier.fillMaxSize().padding(AppTheme.Space24),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(AppTheme.Space16)
+                                ) {
+                                    Text(state.message, color = AppTheme.TextMuted)
+                                    AilaPrimaryButton(text = "Riprova", onClick = { refresh++ })
+                                }
+                                is HistoryViewState.Detail -> {
+                                    val entry = state.map
+                                    var perspective by remember(entry.id) { mutableStateOf(circolareplus.platform.SeatMapPerspective.STUDENT) }
+                                    Column(Modifier.fillMaxSize()) {
+                                        Text(
+                                            "Pubblicata il ${publicationLabel(entry.publishedAt)}",
+                                            modifier = Modifier.padding(horizontal = AppTheme.Space16, vertical = AppTheme.Space8),
+                                            color = AppTheme.TextMuted, style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        AilaSegmentedTabs(
+                                            labels = listOf("Vista studenti", "Vista prof"),
+                                            selectedIndex = if (perspective == circolareplus.platform.SeatMapPerspective.TEACHER) 1 else 0,
+                                            onSelect = { index ->
+                                                perspective = if (index == 1) circolareplus.platform.SeatMapPerspective.TEACHER
+                                                else circolareplus.platform.SeatMapPerspective.STUDENT
+                                            },
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = AppTheme.Space16)
+                                        )
+                                        AnimatedContent(
+                                            targetState = perspective,
+                                            transitionSpec = { ailaTabTransition() },
+                                            label = "historyPerspective",
+                                            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                                        ) { currentPerspective ->
+                                            Column(Modifier.fillMaxSize()) {
+                                                val boardBanner: @Composable () -> Unit = {
+                                                    Surface(
+                                                        color = AppTheme.TintBlue,
+                                                        modifier = Modifier.fillMaxWidth().padding(horizontal = AppTheme.Space16, vertical = AppTheme.Space8)
+                                                    ) {
+                                                        Text(
+                                                            if (currentPerspective == circolareplus.platform.SeatMapPerspective.TEACHER) "Lavagna e cattedra · Vista prof" else "Lavagna e cattedra",
+                                                            modifier = Modifier.padding(AppTheme.Space12),
+                                                            color = AppTheme.TintBlueInk,
+                                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                                        )
+                                                    }
+                                                }
+                                                if (currentPerspective == circolareplus.platform.SeatMapPerspective.STUDENT) boardBanner()
+                                                val (columns, cells) = remember(entry.id, currentPerspective) { deskGridCells(entry.assignments, currentPerspective) }
+                                                LazyVerticalGrid(
+                                                    columns = GridCells.Fixed(columns),
+                                                    contentPadding = PaddingValues(AppTheme.Space16),
+                                                    horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12),
+                                                    verticalArrangement = Arrangement.spacedBy(AppTheme.Space12),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    items(cells.size) { index ->
+                                                        val desk = cells[index]?.value
+                                                        when {
+                                                            desk == null -> Spacer(Modifier)
+                                                            desk.isVacantDesk -> VacantDeskBlankSlot(desk)
+                                                            else -> SeatMapDeskCard(desk, studentsMap, showThirdSeat = desk.hasThirdSeat)
+                                                        }
+                                                    }
+                                                }
+                                                if (currentPerspective == circolareplus.platform.SeatMapPerspective.TEACHER) boardBanner()
+                                            }
+                                        }
+                                    }
+                                }
+                                HistoryViewState.List -> LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(AppTheme.Space16),
+                                    verticalArrangement = Arrangement.spacedBy(AppTheme.Space12)
+                                ) {
+                                    item {
+                                        Text("Solo le mappe pubblicate contano per la rotazione. Le proposte e le modifiche non pubblicate sono escluse.",
+                                            color = AppTheme.TextMuted, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                    if (history.isEmpty()) item {
+                                        Text("Nessuna mappa pubblicata nello storico.", color = AppTheme.TextMuted,
+                                            modifier = Modifier.padding(vertical = AppTheme.Space24))
+                                    }
+                                    if (canManage) {
+                                        val orphanIds = history.flatMap { it.assignments }.flatMap { listOfNotNull(it.studentAId, it.studentBId, it.studentCId) }.distinct().filter { it !in studentsMap }
+                                        items(orphanIds) { oldId ->
+                                            AilaCard(modifier = Modifier.animateItem()) {
+                                                Column(Modifier.padding(AppTheme.Space12)) {
+                                                    val desk = history.flatMap { it.assignments }.first { oldId in listOfNotNull(it.studentAId, it.studentBId, it.studentCId) }
+                                                    Text("Studente non più registrato · fila ${desk.row + 1}, banco ${desk.column + 1}", color = AppTheme.TextMuted)
+                                                    circolareplus.design.AilaTextButton(onClick = { relinkId = oldId }) { Text("Collega allo studente registrato di nuovo") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (canManage && onRequestManualReset != null) item {
+                                        AilaSecondaryButton(
+                                            text = "Azzera rotazione file (reset manuale)",
+                                            modifier = Modifier.fillMaxWidth().animateItem(),
+                                            onClick = { if (!deleting) confirmManualReset = true }
+                                        )
+                                    }
+                                    if (canManage && history.isNotEmpty()) item {
+                                        AilaDestructiveButton(
+                                            text = if (deleting) "Eliminazione in corso…" else "Elimina storico mappe",
+                                            modifier = Modifier.fillMaxWidth().animateItem(),
+                                            onClick = { if (!deleting) confirmClear = true }
+                                        )
+                                    }
+                                    itemsIndexed(history, key = { _, map -> map.id }) { index, map ->
+                                        AilaCard(
+                                            modifier = Modifier.animateItem().ailaAppear(index),
+                                            onClick = if (deleting) null else ({ selected = map })
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12)
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(if (map.mapIndex == 1) "Mappa attuale" else "Mappa precedente ${map.mapIndex - 1}",
+                                                        fontWeight = FontWeight.SemiBold, color = AppTheme.TextDark)
+                                                    Text(publicationLabel(map.publishedAt), color = AppTheme.TextMuted,
+                                                        style = MaterialTheme.typography.bodySmall)
+                                                    val occupied = map.assignments.sumOf {
+                                                        listOfNotNull(it.studentAId, it.studentBId, it.studentCId).size
+                                                    }
+                                                    Text("$occupied studenti", color = AppTheme.TextMuted,
+                                                        style = MaterialTheme.typography.bodySmall)
+                                                }
+                                                if (canManage) AilaIconButton(
+                                                    contentDescription = "Elimina mappa del ${publicationLabel(map.publishedAt)}",
+                                                    enabled = !deleting,
+                                                    onClick = { pendingDelete = map }
+                                                ) { tint -> AppIcons.Trash(color = tint) }
+                                                AppIcons.ChevronRight(color = AppTheme.TextMuted)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
