@@ -1,18 +1,29 @@
 package circolareplus.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import circolareplus.algorithms.*
@@ -56,7 +67,8 @@ fun SeatMapSimulationScreen(
 
     var monthCount by remember { mutableStateOf(3) }
     var monthConfigs by remember { mutableStateOf<List<SimulationMonthConfig>>(emptyList()) }
-    var expandedConfigMonth by remember { mutableStateOf<Int?>(1) }
+    var perMonthMode by remember { mutableStateOf(false) }
+    var selectedConfigMonth by remember { mutableStateOf(1) }
 
     var simulationJob by remember { mutableStateOf<Job?>(null) }
     var isRunning by remember { mutableStateOf(false) }
@@ -93,6 +105,7 @@ fun SeatMapSimulationScreen(
     fun updateMonthCount(newCount: Int) {
         val clamped = newCount.coerceIn(SeatMapSimulator.MIN_MONTHS, SeatMapSimulator.MAX_MONTHS)
         monthCount = clamped
+        if (selectedConfigMonth > clamped) selectedConfigMonth = clamped
         val snap = snapshot ?: return
         val (defaultRows, defaultSeats) = SeatMapSimulator.defaultLayoutSpec(snap.currentAssignments, snap.students.size)
         val template = monthConfigs.lastOrNull()
@@ -103,6 +116,17 @@ fun SeatMapSimulationScreen(
                     rowSeats = template?.rowSeats ?: defaultRows,
                     seatsPerDesk = template?.seatsPerDesk ?: defaultSeats
                 )
+        }
+    }
+
+    fun updateActiveConfig(transform: (SimulationMonthConfig) -> SimulationMonthConfig) {
+        if (monthConfigs.isEmpty()) return
+        monthConfigs = if (!perMonthMode) {
+            val updated = transform(monthConfigs.first())
+            monthConfigs.map { it.copy(rowSeats = updated.rowSeats, seatsPerDesk = updated.seatsPerDesk) }
+        } else {
+            val idx = (selectedConfigMonth - 1).coerceIn(monthConfigs.indices)
+            monthConfigs.toMutableList().also { list -> list[idx] = transform(list[idx]) }
         }
     }
 
@@ -152,25 +176,11 @@ fun SeatMapSimulationScreen(
             .fillMaxSize()
             .background(AppTheme.BackgroundLight)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(AppTheme.TintAmber)
-                .padding(horizontal = AppTheme.Space16, vertical = 8.dp)
-        ) {
-            Text(
-                text = "MODALITÀ SIMULAZIONE · Nessuna modifica viene salvata o pubblicata",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = AppTheme.TintAmberInk
-            )
-        }
-
         if (loadingSnapshot) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator(color = AppTheme.PrimaryBlue)
-                    Text("Caricamento storico e vincoli…", color = AppTheme.TextMuted)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    circolareplus.design.AilaCircularProgress(color = AppTheme.PrimaryBlue)
+                    Text("Caricamento storico e vincoli…", style = MaterialTheme.typography.bodyMedium, color = AppTheme.TextMuted)
                 }
             }
             return@Column
@@ -179,10 +189,10 @@ fun SeatMapSimulationScreen(
         if (loadError != null || snapshot == null) {
             Box(Modifier.fillMaxSize().padding(AppTheme.Space16), contentAlignment = Alignment.Center) {
                 AilaCard {
-                    Column(Modifier.padding(AppTheme.Space16), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(AppTheme.Space16), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Errore di caricamento", style = MaterialTheme.typography.titleMedium, color = AppTheme.TintRedInk)
-                        Text(loadError ?: "Dati non disponibili.", color = AppTheme.TextMuted)
-                        AilaTextButton(onClick = onBack) { Text("Torna indietro") }
+                        Text(loadError ?: "Dati non disponibili.", style = MaterialTheme.typography.bodyMedium, color = AppTheme.TextMuted)
+                        AilaSecondaryButton(text = "Torna indietro", onClick = onBack, modifier = Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -190,193 +200,429 @@ fun SeatMapSimulationScreen(
         }
 
         val snap = snapshot!!
+        val activeIndex = if (!perMonthMode) 0 else (selectedConfigMonth - 1).coerceIn(0, (monthConfigs.size - 1).coerceAtLeast(0))
+        val activeConfig = monthConfigs.getOrNull(activeIndex)
+        val allValid = monthConfigs.isNotEmpty() && monthConfigs.all { it.rowSeats.sum() >= snap.students.size }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(AppTheme.Space16),
+            contentPadding = PaddingValues(
+                start = AppTheme.Space16,
+                end = AppTheme.Space16,
+                top = AppTheme.Space12,
+                bottom = AppTheme.Space32
+            ),
             verticalArrangement = Arrangement.spacedBy(AppTheme.Space12)
         ) {
+            // Avviso compatto e arrotondato di modalità isolata
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(AppTheme.SmallElementRadius))
+                        .background(AppTheme.TintAmber)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(AppTheme.TintAmberInk)
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "MODALITÀ SIMULAZIONE",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = AppTheme.TintAmberInk
+                        )
+                        Text(
+                            text = "Nessuna modifica viene salvata o pubblicata. Parte da una copia in memoria.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppTheme.TintAmberInk.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+
+            // Card 1: Orizzonte temporale e contesto
             item {
                 AilaCard {
-                    Column(Modifier.fillMaxWidth().padding(AppTheme.Space16), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "Simulazione rotazione a lungo termine",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AppTheme.TextDark
-                        )
-                        Text(
-                            text = "Parte da una copia in memoria dello storico reale (${snap.history.size} mappe), dei marcatori di reset (${snap.rowResets.size}), dei Priority Pass e dei vincoli. Il generatore usa scelte casuali: il risultato è uno dei percorsi possibili e un blocco in un mese futuro non dimostra che ogni altro percorso fallisca.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AppTheme.TextMuted
-                        )
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SimInfoChip("${snap.students.size} studenti")
+                            SimInfoChip("${snap.history.size} mappe in storico")
+                            if (snap.rowResets.isNotEmpty()) {
+                                SimInfoChip("${snap.rowResets.size} reset")
+                            }
+                        }
+
+                        HorizontalDivider(color = AppTheme.Hairline)
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Numero di mesi (1–12)", style = MaterialTheme.typography.labelLarge, color = AppTheme.TextDark)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AilaTextButton(
-                                    onClick = { updateMonthCount(monthCount - 1) },
-                                    enabled = !isRunning && monthCount > SeatMapSimulator.MIN_MONTHS
-                                ) { Text("−") }
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "Mesi da simulare",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AppTheme.TextDark
+                                )
+                                Text(
+                                    text = "Ogni mese condiziona il successivo (1–12)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AppTheme.TextMuted
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SimStepperButton(
+                                    symbol = "\u2212",
+                                    description = "Meno mesi",
+                                    enabled = !isRunning && monthCount > SeatMapSimulator.MIN_MONTHS,
+                                    onClick = { updateMonthCount(monthCount - 1) }
+                                )
                                 Text(
                                     text = "$monthCount",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = AppTheme.TextDark
+                                    fontWeight = FontWeight.Bold,
+                                    color = AppTheme.TextDark,
+                                    modifier = Modifier.widthIn(min = 28.dp),
+                                    textAlign = TextAlign.Center
                                 )
-                                AilaTextButton(
-                                    onClick = { updateMonthCount(monthCount + 1) },
-                                    enabled = !isRunning && monthCount < SeatMapSimulator.MAX_MONTHS
-                                ) { Text("+") }
+                                SimStepperButton(
+                                    symbol = "+",
+                                    description = "Più mesi",
+                                    enabled = !isRunning && monthCount < SeatMapSimulator.MAX_MONTHS,
+                                    onClick = { updateMonthCount(monthCount + 1) }
+                                )
                             }
                         }
 
-                        if (monthConfigs.size > 1) {
-                            AilaTextButton(
-                                onClick = {
-                                    val first = monthConfigs.first()
-                                    monthConfigs = monthConfigs.map { it.copy(rowSeats = first.rowSeats, seatsPerDesk = first.seatsPerDesk) }
-                                },
-                                enabled = !isRunning
+                        // Scelte rapide per mesi
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(3, 6, 12).forEach { preset ->
+                                val active = monthCount == preset
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (active) AppTheme.PrimaryBlue else AppTheme.TintSlate)
+                                        .clickable(enabled = !isRunning) { updateMonthCount(preset) }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "$preset mesi",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (active) MaterialTheme.colorScheme.onPrimary else AppTheme.TextDark
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card 2: Disposizione aula (uguale per tutti oppure per singolo mese)
+            if (activeConfig != null) {
+                item {
+                    AilaCard {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Disposizione aula",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppTheme.TextDark
+                            )
+
+                            if (monthCount > 1) {
+                                AilaSegmentedTabs(
+                                    labels = listOf("Uguale per tutti", "Per singolo mese"),
+                                    selectedIndex = if (perMonthMode) 1 else 0,
+                                    onSelect = { sel ->
+                                        if (!isRunning) {
+                                            val newPerMonth = sel == 1
+                                            if (!newPerMonth && monthConfigs.isNotEmpty()) {
+                                                val base = monthConfigs[activeIndex]
+                                                monthConfigs = monthConfigs.map {
+                                                    it.copy(rowSeats = base.rowSeats, seatsPerDesk = base.seatsPerDesk)
+                                                }
+                                            }
+                                            perMonthMode = newPerMonth
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = perMonthMode && monthCount > 1,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
                             ) {
-                                Text("Applica disposizione del Mese 1 a tutti i mesi")
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        monthConfigs.forEach { cfg ->
+                                            val isSelected = cfg.monthIndex == selectedConfigMonth
+                                            val invalid = cfg.rowSeats.sum() < snap.students.size
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(
+                                                        when {
+                                                            isSelected -> AppTheme.PrimaryBlue
+                                                            invalid -> AppTheme.TintRed
+                                                            else -> AppTheme.TintSlate
+                                                        }
+                                                    )
+                                                    .clickable(enabled = !isRunning) { selectedConfigMonth = cfg.monthIndex }
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Mese ${cfg.monthIndex}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = when {
+                                                        isSelected -> MaterialTheme.colorScheme.onPrimary
+                                                        invalid -> AppTheme.TintRedInk
+                                                        else -> AppTheme.TextDark
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        AilaTextButton(
+                                            onClick = {
+                                                monthConfigs = monthConfigs.map {
+                                                    it.copy(rowSeats = activeConfig.rowSeats, seatsPerDesk = activeConfig.seatsPerDesk)
+                                                }
+                                            },
+                                            enabled = !isRunning
+                                        ) {
+                                            Text("Copia Mese ${activeConfig.monthIndex} su tutti")
+                                        }
+                                    }
+                                }
                             }
-                        }
 
-                        monthConfigs.forEachIndexed { index, config ->
-                            val isExpanded = expandedConfigMonth == config.monthIndex
-                            val totalSeats = config.rowSeats.sum()
+                            val seatOptions = listOf(SeatMapOptimizer.SEATS_PER_DESK_PAIR, SeatMapOptimizer.SEATS_PER_DESK_TRIO)
+                            AilaSegmentedTabs(
+                                labels = listOf("Coppie (2)", "Trii (3)"),
+                                selectedIndex = seatOptions.indexOf(activeConfig.seatsPerDesk).coerceAtLeast(0),
+                                onSelect = { sel ->
+                                    if (!isRunning) {
+                                        updateActiveConfig { it.copy(seatsPerDesk = seatOptions[sel]) }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            val totalSeats = activeConfig.rowSeats.sum()
                             val seatsOk = totalSeats >= snap.students.size
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .border(1.dp, AppTheme.TextMuted.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    .clip(RoundedCornerShape(AppTheme.SmallElementRadius))
+                                    .background(if (seatsOk) AppTheme.TintGreen else AppTheme.TintRed)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (seatsOk) "Capienza sufficiente" else "Posti insufficienti",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (seatsOk) AppTheme.TintGreenInk else AppTheme.TintRedInk
+                                )
+                                Text(
+                                    text = "$totalSeats / ${snap.students.size} posti",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (seatsOk) AppTheme.TintGreenInk else AppTheme.TintRedInk
+                                )
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                activeConfig.rowSeats.forEachIndexed { rowIdx, seats ->
+                                    val partition = SeatMapOptimizer.partitionRow(seats, activeConfig.seatsPerDesk).joinToString("+")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Fila ${rowIdx + 1}",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = AppTheme.TextDark
+                                            )
+                                            Text(
+                                                text = "banchi: $partition",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = AppTheme.TextMuted
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            SimStepperButton(
+                                                symbol = "\u2212",
+                                                description = "Meno posti in fila ${rowIdx + 1}",
+                                                enabled = !isRunning && seats > 2,
+                                                onClick = {
+                                                    updateActiveConfig { cfg ->
+                                                        cfg.copy(rowSeats = cfg.rowSeats.toMutableList().also {
+                                                            it[rowIdx] = (seats - 1).coerceAtLeast(2)
+                                                        })
+                                                    }
+                                                }
+                                            )
+                                            Text(
+                                                text = "$seats",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = AppTheme.TextDark,
+                                                modifier = Modifier.widthIn(min = 28.dp),
+                                                textAlign = TextAlign.Center
+                                            )
+                                            SimStepperButton(
+                                                symbol = "+",
+                                                description = "Più posti in fila ${rowIdx + 1}",
+                                                enabled = !isRunning && seats < 24,
+                                                onClick = {
+                                                    updateActiveConfig { cfg ->
+                                                        cfg.copy(rowSeats = cfg.rowSeats.toMutableList().also {
+                                                            it[rowIdx] = (seats + 1).coerceAtMost(24)
+                                                        })
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AilaSecondaryButton(
+                                    text = "+ Aggiungi fila",
+                                    onClick = {
+                                        if (!isRunning && activeConfig.rowSeats.size < 10) {
+                                            updateActiveConfig { cfg ->
+                                                cfg.copy(rowSeats = cfg.rowSeats + (cfg.rowSeats.lastOrNull() ?: 6))
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    compact = true
+                                )
+                                AilaSecondaryButton(
+                                    text = "\u2212 Rimuovi fila",
+                                    onClick = {
+                                        if (!isRunning && activeConfig.rowSeats.size > 1) {
+                                            updateActiveConfig { cfg ->
+                                                cfg.copy(rowSeats = cfg.rowSeats.dropLast(1))
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    compact = true
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Azione principale: sempre evidente e ben separata
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isRunning) {
+                        val progress = if (monthCount > 0) completedMonths.toFloat() / monthCount else 0f
+                        AilaCard {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            expandedConfigMonth = if (isExpanded) null else config.monthIndex
-                                        },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Mese ${config.monthIndex}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = AppTheme.TextDark
-                                        )
-                                        Text(
-                                            text = "File: ${config.rowSeats.joinToString(" + ")} = $totalSeats posti · ${if (config.seatsPerDesk == SeatMapOptimizer.SEATS_PER_DESK_TRIO) "Trii (3)" else "Coppie (2)"}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (seatsOk) AppTheme.TextMuted else AppTheme.TintRedInk
-                                        )
-                                    }
                                     Text(
-                                        text = if (isExpanded) "Chiudi" else "Modifica",
+                                        text = "Simulazione mese ${(completedMonths + 1).coerceAtMost(monthCount)} di $monthCount…",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = AppTheme.TextDark
+                                    )
+                                    Text(
+                                        text = "${(progress * 100).toInt()}%",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = AppTheme.PrimaryBlue
                                     )
                                 }
-
-                                if (isExpanded) {
-                                    val seatOptions = listOf(SeatMapOptimizer.SEATS_PER_DESK_PAIR, SeatMapOptimizer.SEATS_PER_DESK_TRIO)
-                                    AilaSegmentedTabs(
-                                        labels = listOf("Coppie (2)", "Trii (3)"),
-                                        selectedIndex = seatOptions.indexOf(config.seatsPerDesk).coerceAtLeast(0),
-                                        onSelect = { sel ->
-                                            if (!isRunning) {
-                                                monthConfigs = monthConfigs.toMutableList().also { list ->
-                                                    list[index] = config.copy(seatsPerDesk = seatOptions[sel])
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    config.rowSeats.forEachIndexed { rowIdx, seats ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text("Fila ${rowIdx + 1}", style = MaterialTheme.typography.bodyMedium, color = AppTheme.TextDark)
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                AilaTextButton(
-                                                    onClick = {
-                                                        val updatedRows = config.rowSeats.toMutableList().also { it[rowIdx] = (seats - 1).coerceAtLeast(2) }
-                                                        monthConfigs = monthConfigs.toMutableList().also { it[index] = config.copy(rowSeats = updatedRows) }
-                                                    },
-                                                    enabled = !isRunning && seats > 2
-                                                ) { Text("−") }
-                                                Text("$seats posti", style = MaterialTheme.typography.bodyMedium, color = AppTheme.TextDark)
-                                                AilaTextButton(
-                                                    onClick = {
-                                                        val updatedRows = config.rowSeats.toMutableList().also { it[rowIdx] = (seats + 1).coerceAtMost(24) }
-                                                        monthConfigs = monthConfigs.toMutableList().also { it[index] = config.copy(rowSeats = updatedRows) }
-                                                    },
-                                                    enabled = !isRunning && seats < 24
-                                                ) { Text("+") }
-                                            }
-                                        }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        AilaTextButton(
-                                            onClick = {
-                                                val updatedRows = config.rowSeats + (config.rowSeats.lastOrNull() ?: 6)
-                                                monthConfigs = monthConfigs.toMutableList().also { it[index] = config.copy(rowSeats = updatedRows) }
-                                            },
-                                            enabled = !isRunning && config.rowSeats.size < 10
-                                        ) { Text("+ Aggiungi fila") }
-                                        AilaTextButton(
-                                            onClick = {
-                                                val updatedRows = config.rowSeats.dropLast(1)
-                                                monthConfigs = monthConfigs.toMutableList().also { it[index] = config.copy(rowSeats = updatedRows) }
-                                            },
-                                            enabled = !isRunning && config.rowSeats.size > 1
-                                        ) { Text("− Rimuovi fila") }
-                                    }
-                                }
+                                circolareplus.design.AilaProgressBar(progress = progress, color = AppTheme.PrimaryBlue)
+                                AilaSecondaryButton(
+                                    text = "Annulla simulazione",
+                                    onClick = { simulationJob?.cancel() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    compact = true
+                                )
                             }
                         }
-
-                        val allValid = monthConfigs.isNotEmpty() && monthConfigs.all { it.rowSeats.sum() >= snap.students.size }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AilaPrimaryButton(
-                                text = when {
-                                    isRunning -> "Simulazione mese ${completedMonths + 1}/$monthCount…"
-                                    result != null -> "Rigenera percorso"
-                                    else -> "Avvia simulazione"
-                                },
-                                enabled = !isRunning && allValid,
-                                onClick = { startSimulation() },
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isRunning) {
-                                AilaTextButton(onClick = { simulationJob?.cancel() }) {
-                                    Text("Annulla")
-                                }
-                            }
-                        }
-                        if (cancelledNotice) {
-                            Text(
-                                text = "Simulazione annullata.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = AppTheme.TextMuted
-                            )
-                        }
+                    } else {
+                        AilaPrimaryButton(
+                            text = if (result != null) "Rigenera percorso" else "Avvia simulazione",
+                            enabled = allValid,
+                            onClick = { startSimulation() },
+                            fillMaxWidth = true,
+                            large = true
+                        )
                     }
+
+                    Text(
+                        text = if (cancelledNotice) {
+                            "Simulazione annullata. Puoi riavviarla in qualsiasi momento."
+                        } else {
+                            "Il generatore usa scelte casuali: il risultato è uno dei percorsi possibili e un blocco più avanti non dimostra che ogni percorso fallisca."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppTheme.TextMuted,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
                 }
             }
 
@@ -390,11 +636,11 @@ fun SeatMapSimulationScreen(
                         AilaCard(containerColor = AppTheme.TintRed) {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
                                     text = "SIMULAZIONE FERMATA AL MESE ${simResult.failedMonthIndex}",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = AppTheme.TintRedInk
                                 )
@@ -404,14 +650,15 @@ fun SeatMapSimulationScreen(
                                     color = AppTheme.TextDark
                                 )
                                 Text(
-                                    text = "Nessun vincolo è stato rilassato. Poiché la simulazione usa scelte casuali, questo blocco riguarda questo percorso: puoi rigenerare per provare un altro percorso oppure regolare i posti delle file.",
+                                    text = "Nessun vincolo è stato rilassato. Poiché la simulazione usa scelte casuali, questo blocco riguarda questo percorso: prova a rigenerare oppure regola i posti delle file.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = AppTheme.TextMuted
                                 )
                                 AilaPrimaryButton(
                                     text = "Rigenera con un altro percorso",
                                     enabled = !isRunning,
-                                    onClick = { startSimulation() }
+                                    onClick = { startSimulation() },
+                                    fillMaxWidth = true
                                 )
                             }
                         }
@@ -423,16 +670,59 @@ fun SeatMapSimulationScreen(
 }
 
 @Composable
+private fun SimInfoChip(label: String) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(AppTheme.TintSlate)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = AppTheme.TextDark
+        )
+    }
+}
+
+@Composable
+private fun SimStepperButton(
+    symbol: String,
+    description: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(if (enabled) AppTheme.TintBlue else AppTheme.TintSlate)
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = symbol,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (enabled) AppTheme.TintBlueInk else AppTheme.TextFaint
+        )
+    }
+}
+
+@Composable
 private fun SimulatedMonthCard(
     month: SimulatedMonthResult,
     studentsMap: Map<String, User>
 ) {
-    var showStudentsDetail by remember(month.monthIndex) { mutableStateOf(true) }
+    var showStudentsDetail by remember(month.monthIndex) { mutableStateOf(false) }
+    val resetsCount = remember(month.studentStatuses) { month.studentStatuses.count { it.resetOccurredThisMonth } }
 
     AilaCard {
         Column(
             modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -463,11 +753,19 @@ private fun SimulatedMonthCard(
                         color = AppTheme.TextDark
                     )
                 }
-                Text(
-                    text = "Score ${month.totalScore.toInt()}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = AppTheme.TextMuted
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(AppTheme.TintBlue)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "Score ${month.totalScore.toInt()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppTheme.TintBlueInk
+                    )
+                }
             }
 
             // Griglia della disposizione simulata (sola lettura, nessun tasto Pubblica)
@@ -478,7 +776,7 @@ private fun SimulatedMonthCard(
                     .entries
                     .sortedBy { it.key }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 rowsGrouped.forEach { (row, desks) ->
                     Text(
                         text = "Fila ${row + 1}",
@@ -498,9 +796,10 @@ private fun SimulatedMonthCard(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(AppTheme.DeskFloor)
-                                    .padding(6.dp),
+                                    .border(1.dp, AppTheme.Hairline, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 8.dp, vertical = 7.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 occupants.forEach { label ->
@@ -518,28 +817,36 @@ private fun SimulatedMonthCard(
                 }
             }
 
+            HorizontalDivider(color = AppTheme.Hairline)
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { showStudentsDetail = !showStudentsDetail },
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showStudentsDetail = !showStudentsDetail }
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                val resetsCount = month.studentStatuses.count { it.resetOccurredThisMonth }
                 Text(
-                    text = "Stato rotazione studenti (${resetsCount} reset questo mese)",
+                    text = "Stato rotazione studenti · $resetsCount reset",
                     style = MaterialTheme.typography.labelLarge,
                     color = AppTheme.TextDark
                 )
                 Text(
-                    text = if (showStudentsDetail) "Nascondi" else "Mostra",
+                    text = if (showStudentsDetail) "Nascondi" else "Dettagli",
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
                     color = AppTheme.PrimaryBlue
                 )
             }
 
-            if (showStudentsDetail) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            AnimatedVisibility(
+                visible = showStudentsDetail,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     month.studentStatuses.sortedBy {
                         studentsMap[it.studentId]?.let { u -> "${u.lastName.lowercase()} ${u.firstName.lowercase()}" } ?: it.studentId
                     }.forEach { status ->
@@ -547,26 +854,45 @@ private fun SimulatedMonthCard(
                         val doneLabel = if (status.completedRowsInCycle.isEmpty()) "ciclo azzerato"
                         else status.completedRowsInCycle.sorted().joinToString(", ") { "F${it + 1}" }
                         val rowLabel = status.assignedRow?.let { "F${it + 1}" } ?: "—"
-                        val passTag = if (status.isPriorityPass) " [Pass]" else ""
-                        val resetTag = if (status.resetOccurredThisMonth) " · RESET" else ""
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "$name$passTag",
+                                text = name,
                                 style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
                                 color = AppTheme.TextDark,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (status.isPriorityPass) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(AppTheme.TintBlue)
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Pass", style = MaterialTheme.typography.labelSmall, color = AppTheme.TintBlueInk)
+                                }
+                            }
                             Text(
-                                text = "$rowLabel · fatte: $doneLabel (${status.completedRowsInCycle.size}/${status.cycleTarget})$resetTag",
+                                text = "$rowLabel · $doneLabel (${status.completedRowsInCycle.size}/${status.cycleTarget})",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (status.resetOccurredThisMonth) AppTheme.TintGreenInk else AppTheme.TextMuted
+                                color = AppTheme.TextMuted
                             )
+                            if (status.resetOccurredThisMonth) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(AppTheme.TintGreen)
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                ) {
+                                    Text("RESET", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = AppTheme.TintGreenInk)
+                                }
+                            }
                         }
                     }
                 }
