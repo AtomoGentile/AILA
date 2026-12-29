@@ -1,5 +1,6 @@
 package circolareplus.algorithms
 
+import circolareplus.data.repository.SeatMapRepository
 import circolareplus.domain.model.RepresentativeRating
 import circolareplus.domain.model.SocialPreferenceScore
 import circolareplus.domain.model.StudentProfile
@@ -60,14 +61,15 @@ data class SimulationResult(
  * Simulatore in memoria a lungo termine per la rotazione della Mappa Posti.
  *
  * Isolamento totale: lavora esclusivamente su copie in memoria dello storico, dei marcatori
- * di reset, dei pass e dei vincoli. Usa esattamente [SeatMapOptimizer.optimize] senza duplicare
- * alcuna logica di rotazione e senza mai scrivere su D1, cache locale, bozze o notifiche.
+ * di reset, dei pass e dei vincoli. Usa esattamente lo stesso motore di generazione ufficiale
+ * ([SeatMapRepository.generateThreeProposals] con [SeatMapRepository.GENERATION_SEARCH_COUNT] = 2000
+ * cicli di ricerca e [SeatMapOptimizer.optimize]) senza duplicare alcuna logica e senza mai scrivere
+ * su D1, cache locale, bozze o notifiche.
  */
 object SeatMapSimulator {
     const val MIN_MONTHS = 1
     const val MAX_MONTHS = 12
-    const val DEFAULT_SIMULATION_ITERATIONS = 800
-    const val DEFAULT_SIMULATION_NO_IMPROVEMENT = 250
+    const val DEFAULT_SEARCHES_PER_MONTH = SeatMapRepository.GENERATION_SEARCH_COUNT
 
     /**
      * Ricava i posti per fila e la dimensione banchi predefinita dalla disposizione attuale
@@ -98,6 +100,7 @@ object SeatMapSimulator {
 
     /**
      * Esegue la simulazione mese per mese su copie in memoria, fermandosi al primo mese impossibile.
+     * Di default usa tutti i 2000 cicli di ricerca per mese come la generazione ufficiale.
      */
     suspend fun simulate(
         students: List<User>,
@@ -111,22 +114,24 @@ object SeatMapSimulator {
         disciplinePairs: Set<Pair<String, String>> = emptySet(),
         monthConfigs: List<SimulationMonthConfig>,
         seed: Long,
-        maxIterations: Int = DEFAULT_SIMULATION_ITERATIONS,
-        maxNoImprovement: Int = DEFAULT_SIMULATION_NO_IMPROVEMENT,
-        onProgress: suspend (completedMonths: Int, totalMonths: Int) -> Unit = { _, _ -> }
+        searchesPerMonth: Int = DEFAULT_SEARCHES_PER_MONTH,
+        onProgress: suspend (completedMonths: Int, totalMonths: Int, currentMonthSearches: Int, totalMonthSearches: Int) -> Unit = { _, _, _, _ -> }
     ): SimulationResult {
         require(monthConfigs.size in MIN_MONTHS..MAX_MONTHS) {
             "Il numero di mesi della simulazione deve essere compreso tra $MIN_MONTHS e $MAX_MONTHS."
         }
 
+        // Repository senza ApiClient: garantisce isolamento totale (nessuna chiamata di rete possibile).
+        val offlineEngine = SeatMapRepository(api = null)
+
         // Copie completamente isolate in memoria: gli input del chiamante non vengono mai toccati.
         var virtualHistory: List<SeatMapHistoryRecord> = initialHistory.map { it.copy() }
         val virtualResets: List<SeatRowRotationReset> = initialResets.map { it.copy() }
-        val isSmallClass = students.size < 22
         val cumulativeResets = students.associate { it.id to 0 }.toMutableMap()
         val results = mutableListOf<SimulatedMonthResult>()
+        val totalSearches = searchesPerMonth.coerceAtLeast(1)
 
-        onProgress(0, monthConfigs.size)
+        onProgress(0, monthConfigs.size, 0, totalSearches)
 
         for (config in monthConfigs) {
             currentCoroutineContext().ensureActive()
@@ -155,24 +160,25 @@ object SeatMapSimulator {
                 ).resetCount
             }
 
-            val generated = try {
-                SeatMapOptimizer.optimize(
+            val bestProposal = try {
+                offlineEngine.generateThreeProposals(
                     students = students,
                     profiles = profiles,
                     ratings = ratings,
                     socialPreferences = socialPreferences,
                     history = virtualHistory,
                     weights = weights,
-                    isSmallClass = isSmallClass,
-                    seed = seed + config.monthIndex,
-                    maxIterations = maxIterations,
-                    maxNoImprovement = maxNoImprovement,
                     seatsPerDesk = config.seatsPerDesk,
                     disciplinePairs = disciplinePairs,
-                    slots = slots,
+                    rowSeats = config.rowSeats,
                     rotation = rotation,
-                    rowResets = virtualResets
-                )
+                    rowResets = virtualResets,
+                    searchCount = totalSearches,
+                    baseSeed = seed + config.monthIndex.toLong() * 100_003L,
+                    onProgress = { completed, total ->
+                        onProgress(results.size, monthConfigs.size, completed, total)
+                    }
+                ).firstOrNull() ?: throw IllegalArgumentException("Nessuna disposizione trovata per il mese ${config.monthIndex}.")
             } catch (e: IllegalArgumentException) {
                 return SimulationResult(
                     seed = seed,
@@ -182,24 +188,7 @@ object SeatMapSimulator {
                 )
             }
 
-            val scoringHistory = SeatMapOptimizer.rotationScoringHistory(
-                history = virtualHistory,
-                profiles = profiles,
-                rows = rowsForMonth,
-                rotation = rotation,
-                rowResets = virtualResets
-            )
-            val breakdown = SeatMapOptimizer.scoreLayout(
-                assignments = generated,
-                profiles = profiles,
-                ratings = ratings,
-                socialPreferences = socialPreferences,
-                history = scoringHistory,
-                weights = weights,
-                isSmallClass = isSmallClass,
-                disciplinePairs = disciplinePairs
-            )
-            val satisfaction = SeatMapOptimizer.voteSatisfaction(generated, socialPreferences)
+            val generated = bestProposal.assignments
 
             // Aggiunge la mappa simulata solo allo storico virtuale (spostando gli indici di +1).
             val virtualRecord = toHistoryRecord(generated, id = "sim_${seed}_${config.monthIndex}")
@@ -243,11 +232,11 @@ object SeatMapSimulator {
                     config = config,
                     assignments = generated,
                     studentStatuses = studentStatuses,
-                    totalScore = breakdown.total,
-                    satisfaction = satisfaction
+                    totalScore = bestProposal.totalScore,
+                    satisfaction = bestProposal.satisfaction
                 )
             )
-            onProgress(results.size, monthConfigs.size)
+            onProgress(results.size, monthConfigs.size, 0, totalSearches)
         }
 
         return SimulationResult(seed = seed, months = results)

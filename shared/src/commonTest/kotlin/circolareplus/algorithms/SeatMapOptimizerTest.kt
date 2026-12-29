@@ -174,15 +174,17 @@ class SeatMapOptimizerTest {
     fun multiMonthSimulationIsIsolatedAndDoesNotAffectOfficialGeneration() = kotlinx.coroutines.test.runTest {
         val students = (0 until 12).map { User("s$it", "Studente", "$it", "s$it") }
         val profiles = mapOf("s0" to StudentProfile("s0", 170, priorityPass = true))
+        val initialRows = listOf(0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2)
         val history = listOf(
-            SeatMapHistoryRecord(1, setOf("s0" to "s1"), students.mapIndexed { idx, u -> u.id to (idx % 4 to 0) }.toMap(), id = "h1")
+            SeatMapHistoryRecord(1, setOf("s0" to "s1"), students.mapIndexed { idx, u -> u.id to (initialRows[idx] to 0) }.toMap(), id = "h1")
         )
         val resets = listOf(
             SeatRowRotationReset("s2", "2026-10-01 10:00:00", lastMapId = "h1", lastMapPublishedAt = "2026-10-01 09:00:00")
         )
         val historySnapshot = history.map { it.copy() }
         val resetsSnapshot = resets.map { it.copy() }
-        val slots = SeatMapOptimizer.buildDeskSlots(listOf(4, 4, 4, 4), SeatMapOptimizer.SEATS_PER_DESK_PAIR, students.size)
+        val rowSeats = listOf(4, 4, 4)
+        val slots = SeatMapOptimizer.buildDeskSlots(rowSeats, SeatMapOptimizer.SEATS_PER_DESK_PAIR, students.size)
         val rotation = SeatMapRotationPolicy(rowCycleMaps = null, companionWaitMaps = 1)
 
         val officialBefore = SeatMapOptimizer.optimize(
@@ -192,12 +194,12 @@ class SeatMapOptimizerTest {
         )
 
         val configs = (1..4).map { month ->
-            SimulationMonthConfig(monthIndex = month, rowSeats = listOf(4, 4, 4, 4), seatsPerDesk = SeatMapOptimizer.SEATS_PER_DESK_PAIR)
+            SimulationMonthConfig(monthIndex = month, rowSeats = rowSeats, seatsPerDesk = SeatMapOptimizer.SEATS_PER_DESK_PAIR)
         }
         val sim = SeatMapSimulator.simulate(
             students = students, profiles = profiles, ratings = emptyMap(), socialPreferences = emptyMap(),
             initialHistory = history, initialResets = resets, rotation = rotation,
-            monthConfigs = configs, seed = 99L, maxIterations = 60, maxNoImprovement = 30
+            monthConfigs = configs, seed = 99L, searchesPerMonth = 3
         )
 
         assertEquals(4, sim.months.size, "Simulazione interrotta: ${sim.failureReason}")

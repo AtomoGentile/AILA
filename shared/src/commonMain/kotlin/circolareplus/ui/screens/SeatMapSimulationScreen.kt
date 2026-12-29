@@ -73,6 +73,8 @@ fun SeatMapSimulationScreen(
     var simulationJob by remember { mutableStateOf<Job?>(null) }
     var isRunning by remember { mutableStateOf(false) }
     var completedMonths by remember { mutableStateOf(0) }
+    var currentMonthSearches by remember { mutableStateOf(0) }
+    var totalMonthSearches by remember { mutableStateOf(SeatMapSimulator.DEFAULT_SEARCHES_PER_MONTH) }
     var result by remember { mutableStateOf<SimulationResult?>(null) }
     var cancelledNotice by remember { mutableStateOf(false) }
 
@@ -136,6 +138,8 @@ fun SeatMapSimulationScreen(
         cancelledNotice = false
         isRunning = true
         completedMonths = 0
+        currentMonthSearches = 0
+        totalMonthSearches = SeatMapSimulator.DEFAULT_SEARCHES_PER_MONTH
         result = null
         simulationJob = scope.launch {
             try {
@@ -152,8 +156,13 @@ fun SeatMapSimulationScreen(
                         disciplinePairs = snap.disciplinePairs,
                         monthConfigs = monthConfigs,
                         seed = seed,
-                        onProgress = { done, _ ->
-                            withContext(Dispatchers.Main) { completedMonths = done }
+                        searchesPerMonth = SeatMapSimulator.DEFAULT_SEARCHES_PER_MONTH,
+                        onProgress = { doneMonths, _, monthSearches, monthTotal ->
+                            withContext(Dispatchers.Main) {
+                                completedMonths = doneMonths
+                                currentMonthSearches = monthSearches
+                                totalMonthSearches = monthTotal
+                            }
                         }
                     )
                 }
@@ -572,7 +581,8 @@ fun SeatMapSimulationScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (isRunning) {
-                        val progress = if (monthCount > 0) completedMonths.toFloat() / monthCount else 0f
+                        val monthFraction = currentMonthSearches.toFloat() / totalMonthSearches.coerceAtLeast(1)
+                        val progress = if (monthCount > 0) ((completedMonths + monthFraction) / monthCount).coerceIn(0f, 1f) else 0f
                         AilaCard {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
@@ -584,7 +594,7 @@ fun SeatMapSimulationScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Simulazione mese ${(completedMonths + 1).coerceAtMost(monthCount)} di $monthCount…",
+                                        text = "Mese ${(completedMonths + 1).coerceAtMost(monthCount)} di $monthCount · $currentMonthSearches/$totalMonthSearches cicli",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = AppTheme.TextDark
                                     )

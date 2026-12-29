@@ -220,8 +220,11 @@ class SeatMapRepository(private val api: ApiClient? = null) {
         onBest: suspend (SeatMapProposal) -> Unit = {},
         shouldStop: () -> Boolean = { false },
         rotation: SeatMapRotationPolicy = SeatMapRotationPolicy(),
-        rowResets: List<SeatRowRotationReset> = emptyList()
+        rowResets: List<SeatRowRotationReset> = emptyList(),
+        searchCount: Int = GENERATION_SEARCH_COUNT,
+        baseSeed: Long = kotlin.random.Random.nextLong()
     ): List<SeatMapProposal> {
+        val totalSearches = searchCount.coerceAtLeast(1)
         val slots = customDeskSlots?.filter { it.seats > 0 }
             ?: if (rowSeats.isEmpty()) null else SeatMapOptimizer.buildDeskSlots(rowSeats, seatsPerDesk, students.size)
         require(slots == null || slots.sumOf { it.seats } >= students.size) { "Posti insufficienti per gli studenti della classe" }
@@ -229,7 +232,6 @@ class SeatMapRepository(private val api: ApiClient? = null) {
         fun scoringHistory(assignments: List<DeskAssignment>) = SeatMapOptimizer.rotationScoringHistory(
             history, profiles, assignments.filter { it.seats > 0 }.mapTo(mutableSetOf()) { it.row }, rotation, rowResets
         )
-        val baseSeed = kotlin.random.Random.nextLong()
 
         // Re-evaluate old layouts under the CURRENT inputs; never trust their saved scores.
         val expectedIds = students.map { it.id }.toSet()
@@ -252,13 +254,13 @@ class SeatMapRepository(private val api: ApiClient? = null) {
             )
         }.minWithOrNull(SeatMapRanking.bestFirst)
         var incumbent = incumbentProposal?.assignments
-        onProgress(0, GENERATION_SEARCH_COUNT)
+        onProgress(0, totalSearches)
         // Visit different three-desk neighborhoods instead of repeatedly repairing the same one.
         val neighborhoodOrder = mutableListOf<List<Int>>()
         var neighborhoodCursor = 0
         var neighborhoodGeometry: List<Triple<Int, Int, Int>>? = null
         val proposals = mutableListOf<SeatMapProposal>()
-        for (i in 1..GENERATION_SEARCH_COUNT) {
+        for (i in 1..totalSearches) {
             if (proposals.isNotEmpty() && shouldStop()) break
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             // A real suspension lets the browser render progress between CPU-bound searches.
@@ -351,7 +353,7 @@ class SeatMapRepository(private val api: ApiClient? = null) {
                 onBest(proposal)
             }
             proposals.add(proposal)
-            onProgress(i, GENERATION_SEARCH_COUNT)
+            onProgress(i, totalSearches)
         }
 
         // Multi-start: prioritize the weighted objective, not social satisfaction alone.
