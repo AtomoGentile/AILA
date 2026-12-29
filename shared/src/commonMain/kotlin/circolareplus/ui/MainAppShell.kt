@@ -290,6 +290,7 @@ fun MainAppShell(
     val assistantTraceStatus = remember { mutableStateMapOf<String, String>() }
     val assistantTraceSteps = remember { mutableStateMapOf<String, List<String>>() }
     val assistantTraceReasoning = remember { mutableStateMapOf<String, String>() }
+    val assistantTraceEntries = remember { mutableStateMapOf<String, List<circolareplus.ai.assistant.AssistantTraceEntry>>() }
     // Lo stato letto dalla notifica di Android (servizio in primo piano con il tasto Stop).
     fun publishAnalysisActivity() {
         val running = runningLocalClassification ?: cloudClassification.firstOrNull()
@@ -1562,6 +1563,7 @@ fun MainAppShell(
         assistantTraceStatus.remove(taskId)
         assistantTraceSteps.remove(taskId)
         assistantTraceReasoning.remove(taskId)
+        assistantTraceEntries.remove(taskId)
         clearAssistantBackgroundTask(taskId)
     }
 
@@ -1627,6 +1629,7 @@ fun MainAppShell(
                 assistantTraceStatus.remove(conversationId)
                 assistantTraceSteps.remove(conversationId)
                 assistantTraceReasoning.remove(conversationId)
+                assistantTraceEntries.remove(conversationId)
                 clearAssistantBackgroundTask(conversationId)
             }
         }
@@ -1668,43 +1671,54 @@ fun MainAppShell(
         pendingAssistantConversations += conversationId
         val traceBuffer = AssistantTraceBuffer()
         val requestStartedAt = currentTimeMillis()
-        assistantTraceStatus[conversationId] = if (requestedMode == AssistantMode.GENERAL) "Leggo il contesto…" else "Preparo la risposta…"
-        assistantTraceSteps[conversationId] = emptyList()
+        val initialStatus = if (requestedMode == AssistantMode.GENERAL) "Leggo il contesto…" else "Preparo la risposta…"
+        traceBuffer.addStatus(initialStatus)
+        assistantTraceStatus[conversationId] = initialStatus
+        assistantTraceSteps[conversationId] = traceBuffer.steps
         assistantTraceReasoning[conversationId] = ""
+        assistantTraceEntries[conversationId] = traceBuffer.entries
         if (requestedMode == AssistantMode.GENERAL) {
             assistantAgentPhases[conversationId] = AssistantAgentPhase.READING
         }
         setAssistantBackgroundTask(conversationId, "AILA sta elaborando la risposta…")
         saveAssistantConversation()
 
+        fun recordStatus(status: String) {
+            AnalysisActivity.scope.launch(Dispatchers.Main) {
+                if (conversationId !in pendingAssistantConversations) return@launch
+                traceBuffer.addStatus(status)
+                assistantTraceStatus[conversationId] = status
+                assistantTraceSteps[conversationId] = traceBuffer.steps
+                assistantTraceEntries[conversationId] = traceBuffer.entries
+                setAssistantBackgroundTask(conversationId, status)
+            }
+        }
+
         val traceSink = AssistantTraceSink(
-            onStatus = { status ->
-                AnalysisActivity.scope.launch(Dispatchers.Main) {
-                    if (conversationId !in pendingAssistantConversations) return@launch
-                    traceBuffer.addStatus(status)
-                    assistantTraceStatus[conversationId] = status
-                    assistantTraceSteps[conversationId] = traceBuffer.steps
-                    setAssistantBackgroundTask(conversationId, status)
-                }
-            },
+            onStatus = ::recordStatus,
             onThoughtDelta = { delta ->
                 AnalysisActivity.scope.launch(Dispatchers.Main) {
                     if (conversationId !in pendingAssistantConversations) return@launch
                     traceBuffer.appendThought(delta)
                     assistantTraceReasoning[conversationId] = traceBuffer.reasoning
+                    assistantTraceEntries[conversationId] = traceBuffer.entries
                 }
             },
             onThoughtReset = {
                 AnalysisActivity.scope.launch(Dispatchers.Main) {
                     if (conversationId !in pendingAssistantConversations) return@launch
                     traceBuffer.resetThought()
-                    assistantTraceReasoning[conversationId] = ""
+                    assistantTraceReasoning[conversationId] = traceBuffer.reasoning
+                    assistantTraceEntries[conversationId] = traceBuffer.entries
                 }
             }
         )
 
         val job = AnalysisActivity.scope.launch {
             try {
+                if (sourceFiles.isNotEmpty()) {
+                    recordStatus("Leggo gli allegati (${sourceFiles.size})…")
+                }
                 val attachedSources = sourceFiles.mapNotNull { reference ->
                     // Previous temporary originals can expire; they must not block every later turn.
                     val entry=AppContainer.localContents.entry(reference.localId)
@@ -1730,15 +1744,19 @@ fun MainAppShell(
                     AssistantAttachedSource(reference,text)
                 }
                 val dynamic = assistantDynamic
-                    ?: AppContainer.assistantKnowledgeLoader
-                        .load(currentUser?.role ?: UserRole.STUDENT)
-                        .also { assistantDynamic = it }
+                    ?: run {
+                        recordStatus("Carico dati di classe…")
+                        AppContainer.assistantKnowledgeLoader
+                            .load(currentUser?.role ?: UserRole.STUDENT)
+                            .also { assistantDynamic = it }
+                    }
 
                 // La bacheca si carica solo entrando in Classe (o dalla Home se vuota): se in chat
                 // si chiede delle proposte prima che sia arrivata, la si legge adesso. Senza, il
                 // modello leggeva "nessuna proposta" e rispondeva che non risulta niente.
                 var boardUnavailable: String? = null
                 val boardProposals = proposals.ifEmpty {
+                    recordStatus("Carico le proposte della bacheca…")
                     try {
                         AppContainer.proposalsRepository.listProposals().also { proposals = it }
                     } catch (e: CancellationException) {
@@ -1754,6 +1772,7 @@ fun MainAppShell(
                 // risponde senza, e lo dice la sezione "non caricata" del contesto.
                 val gitaTripId = if (assistantMode == AssistantMode.GITA_ONLY) assistantGitaTripId else null
                 val gita = assistantGita?.takeIf { assistantGitaCacheTripId == gitaTripId } ?: try {
+                    if (assistantMode == AssistantMode.GITA_ONLY) recordStatus("Carico il materiale della gita…")
                     AppContainer.gitaRepository.forTrip(gitaTripId).sourceDocuments().also {
                         assistantGita = it
                         assistantGitaCacheTripId = gitaTripId
@@ -1768,6 +1787,7 @@ fun MainAppShell(
                 val calendarActionRequest = circolareplus.ai.assistant.AssistantActionIntent.matches(trimmed, history)
                 var calendarWarning: String? = null
                 if (requestedMode == AssistantMode.GENERAL) {
+                    recordStatus("Aggiorno gli eventi dal calendario…")
                     try {
                         calendarEvents = AppContainer.calendarRepository.listEvents(requireFresh = true)
                     } catch (e: CancellationException) { throw e }
@@ -1820,6 +1840,7 @@ fun MainAppShell(
 
                 val verifiedPlan = reply.actionPlan?.let { proposed ->
                     check(calendarWarning == null) { "Calendario non aggiornato: riprova prima di preparare modifiche." }
+                    recordStatus("Verifico l'anteprima delle azioni sul server…")
                     val operation = AppContainer.acaRepository.preview(proposed)
                     operation.plan.copy(operationId = operation.id, digest = operation.digest, expiresAt = operation.expiresAt)
                 }
@@ -1827,7 +1848,11 @@ fun MainAppShell(
                     history.filter { it.actionStatus == AssistantActionStatus.AWAITING_CONFIRMATION }
                         .forEach { cancelAssistantAction(it.id, conversationId, it.actionPlan) }
                 }
-                val savedReasoning = reply.reasoningSummary.ifBlank { traceBuffer.buildSummary() }
+                val (savedEntries, savedReasoning) = withContext(Dispatchers.Main) {
+                    val entries = reply.reasoningSteps.ifEmpty { traceBuffer.entries }
+                    val summary = reply.reasoningSummary.ifBlank { traceBuffer.buildSummary() }
+                    entries to summary
+                }
                 val elapsedSeconds = ((currentTimeMillis() - requestStartedAt) / 1000L).toInt().takeIf { it > 0 }
                 assistantAgentPhases.remove(conversationId)
                 delay(140)
@@ -1846,7 +1871,8 @@ fun MainAppShell(
                         awaitingActionInput = reply.awaitingActionInput,
                         readContext = circolareplus.ai.assistant.AssistantReadTools.boundedEvidence(reply.readContext),
                         reasoningSummary = savedReasoning,
-                        reasoningSeconds = elapsedSeconds
+                        reasoningSeconds = elapsedSeconds,
+                        reasoningSteps = savedEntries
                     )
                 )
                 AnalysisActivity.notifyAssistantFinished(
@@ -1882,6 +1908,7 @@ fun MainAppShell(
                 assistantTraceStatus.remove(conversationId)
                 assistantTraceSteps.remove(conversationId)
                 assistantTraceReasoning.remove(conversationId)
+                assistantTraceEntries.remove(conversationId)
                 clearAssistantBackgroundTask(conversationId)
             }
         }
@@ -3253,6 +3280,7 @@ fun MainAppShell(
                 assistantAgentPhases.remove(target)
                 assistantTraceStatus.remove(target)
                 assistantTraceSteps.remove(target)
+                assistantTraceEntries.remove(target)
                 assistantTraceReasoning.remove(target)
                 clearAssistantBackgroundTask(target)
             }
@@ -5575,6 +5603,7 @@ fun MainAppShell(
                         agentPhase = assistantAgentPhases[assistantConversationId],
                         thinkingStatus = assistantTraceStatus[assistantConversationId],
                         thinkingSteps = assistantTraceSteps[assistantConversationId].orEmpty(),
+                        thinkingEntries = assistantTraceEntries[assistantConversationId].orEmpty(),
                         thinkingReasoning = assistantTraceReasoning[assistantConversationId].orEmpty(),
                         onStopThinking = { stopAssistantTask(assistantConversationId) },
                         onCancelAction = { cancelAssistantAction(it) },

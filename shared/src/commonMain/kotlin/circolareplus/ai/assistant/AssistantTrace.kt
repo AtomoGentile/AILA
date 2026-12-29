@@ -1,11 +1,24 @@
 package circolareplus.ai.assistant
 
+import kotlinx.serialization.Serializable
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
 
-/** Lunghezza massima della CoT / sintesi ragionamento mostrata o salvata con un messaggio. */
-internal const val MAX_REASONING_SUMMARY_CHARS = 4_000
+/** Lunghezza massima di un singolo segmento di CoT e della sintesi complessiva. */
+internal const val MAX_REASONING_SEGMENT_CHARS = 12_000
+internal const val MAX_REASONING_SUMMARY_CHARS = 24_000
+private const val MAX_TRACE_ENTRIES = 64
+
+@Serializable
+enum class AssistantTraceKind { STEP, THOUGHT }
+
+@Serializable
+data class AssistantTraceEntry(
+    val kind: AssistantTraceKind,
+    val title: String = "",
+    val detail: String = ""
+)
 
 /**
  * Canale opzionale che trasporta lo stato breve e i frammenti di CoT (catena di pensiero)
@@ -79,8 +92,8 @@ internal fun extractStreamingReasoning(partial: String): String {
 }
 
 /**
- * Ripulisce e mantiene breve il testo di ragionamento in stile Claude:
- * niente muri di righe vuote e solo gli ultimi [maxChars] caratteri se il modello è prolisso.
+ * Ripulisce il testo di ragionamento mantenendolo leggibile:
+ * niente muri di righe vuote e taglio pulito solo oltre [maxChars].
  */
 internal fun compactReasoningText(raw: String, maxChars: Int = MAX_REASONING_SUMMARY_CHARS): String {
     if (raw.isBlank()) return ""
@@ -95,44 +108,96 @@ internal fun compactReasoningText(raw: String, maxChars: Int = MAX_REASONING_SUM
 }
 
 /**
- * Raccoglie gli stati e la CoT emessi durante un turno dell'assistente.
- * Thread-safe? No — da aggiornare dal chiamante/UI o tramite callback su dispatcher coerente.
+ * Raccoglie in ordine cronologico **tutti** i passaggi e i segmenti di CoT emessi durante
+ * un turno dell'assistente (compresi giri multipli, verifiche e pianificazione azioni).
+ *
+ * Un nuovo [addStatus] chiude il segmento di pensiero corrente così che la chiamata successiva
+ * crei un proprio blocco senza mai sovrascrivere o cancellare quelli precedenti.
  */
 internal class AssistantTraceBuffer {
-    private val _steps = mutableListOf<String>()
-    private val thought = StringBuilder()
+    private val _entries = mutableListOf<AssistantTraceEntry>()
+    private var activeThoughtIndex: Int? = null
+    private val activeThought = StringBuilder()
 
-    val steps: List<String> get() = _steps.toList()
-    val reasoning: String get() = compactReasoningText(thought.toString())
+    val entries: List<AssistantTraceEntry> get() = _entries.toList()
+
+    val steps: List<String>
+        get() = _entries.filter { it.kind == AssistantTraceKind.STEP }.map { it.title }
+
+    val stepCount: Int
+        get() = _entries.count { it.kind == AssistantTraceKind.STEP }
+
+    val reasoning: String
+        get() = compactReasoningText(
+            _entries
+                .filter { it.kind == AssistantTraceKind.THOUGHT }
+                .map { it.detail }
+                .filter { it.isNotBlank() }
+                .joinToString("\n\n")
+        )
 
     fun addStatus(status: String) {
         val clean = status.trim()
         if (clean.isEmpty()) return
-        if (_steps.lastOrNull() != clean) {
-            _steps += clean
-            if (_steps.size > 16) _steps.removeAt(0)
-        }
+        // Sigilla il segmento di pensiero precedente: il prossimo giro del modello avrà il suo.
+        activeThoughtIndex = null
+        activeThought.clear()
+        val last = _entries.lastOrNull()
+        if (last?.kind == AssistantTraceKind.STEP && last.title == clean) return
+        _entries += AssistantTraceEntry(AssistantTraceKind.STEP, title = clean)
+        trimIfNeeded()
     }
 
     fun appendThought(delta: String) {
         if (delta.isEmpty()) return
-        thought.append(delta)
-        if (thought.length > MAX_REASONING_SUMMARY_CHARS * 2) {
-            val trimmed = compactReasoningText(thought.toString(), MAX_REASONING_SUMMARY_CHARS)
-            thought.clear()
-            thought.append(trimmed)
+        val existingIndex = activeThoughtIndex
+        if (existingIndex == null || existingIndex !in _entries.indices) {
+            activeThought.clear()
+            activeThought.append(delta)
+            val entry = AssistantTraceEntry(
+                AssistantTraceKind.THOUGHT,
+                detail = compactReasoningText(activeThought.toString(), MAX_REASONING_SEGMENT_CHARS)
+            )
+            _entries += entry
+            activeThoughtIndex = _entries.lastIndex
+            trimIfNeeded()
+        } else {
+            activeThought.append(delta)
+            val compacted = compactReasoningText(activeThought.toString(), MAX_REASONING_SEGMENT_CHARS)
+            if (activeThought.length > MAX_REASONING_SEGMENT_CHARS + 2_000) {
+                activeThought.clear()
+                activeThought.append(compacted)
+            }
+            _entries[existingIndex] = _entries[existingIndex].copy(detail = compacted)
         }
     }
 
+    /**
+     * Reimposta **solo** il segmento di pensiero ancora aperto (es. aggiornamento incrementale
+     * dello streaming locale), preservando tutti i passaggi e i blocchi di pensiero già conclusi.
+     */
     fun resetThought() {
-        thought.clear()
+        val idx = activeThoughtIndex
+        if (idx != null && idx in _entries.indices) {
+            _entries.removeAt(idx)
+        }
+        activeThoughtIndex = null
+        activeThought.clear()
     }
 
-    fun buildSummary(): String {
-        val r = reasoning
-        if (r.isNotBlank()) return r
-        return _steps.joinToString("\n") { "• $it" }
+    private fun trimIfNeeded() {
+        while (_entries.size > MAX_TRACE_ENTRIES) {
+            _entries.removeAt(0)
+            activeThoughtIndex = activeThoughtIndex?.let { if (it > 0) it - 1 else null }
+        }
     }
+
+    fun buildSummary(): String = _entries.joinToString("\n\n") { entry ->
+        when (entry.kind) {
+            AssistantTraceKind.STEP -> "• ${entry.title}"
+            AssistantTraceKind.THOUGHT -> entry.detail
+        }
+    }.trim().let { compactReasoningText(it, MAX_REASONING_SUMMARY_CHARS) }
 }
 
 /**

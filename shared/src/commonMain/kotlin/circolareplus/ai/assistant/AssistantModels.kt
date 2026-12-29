@@ -63,7 +63,9 @@ data class AssistantMessage(
     /** Sintesi breve del ragionamento / passaggi eseguiti, richiamabile cliccando sulla riga stato. */
     val reasoningSummary: String = "",
     /** Durata complessiva dell'elaborazione in secondi (opzionale, retrocompatibile). */
-    val reasoningSeconds: Int? = null
+    val reasoningSeconds: Int? = null,
+    /** Cronologia completa e ordinata dei passaggi e dei blocchi CoT del turno. */
+    val reasoningSteps: List<AssistantTraceEntry> = emptyList()
 )
 
 /** Confirmation belongs to an assistant preview and to the account that requested it. */
@@ -84,5 +86,6 @@ data class AssistantReply(
     val createdCalendarEvents: List<circolareplus.domain.model.CalendarEvent> = emptyList(),
     val calendarChanged: Boolean = false,
     val readContext: String = "",
-    val reasoningSummary: String = ""
+    val reasoningSummary: String = "",
+    val reasoningSteps: List<AssistantTraceEntry> = emptyList()
 )

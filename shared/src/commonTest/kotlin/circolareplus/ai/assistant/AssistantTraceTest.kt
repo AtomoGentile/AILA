@@ -33,17 +33,62 @@ class AssistantTraceTest {
     }
 
     @Test
-    fun traceBufferDeduplicatesStatusAndPrefersReasoning() {
+    fun traceBufferDeduplicatesStatusAndKeepsBothStepsAndThoughts() {
         val buffer = AssistantTraceBuffer()
         buffer.addStatus("Leggo le circolari…")
         buffer.addStatus("Leggo le circolari…")
         buffer.addStatus("Elaboro la richiesta…")
         assertEquals(listOf("Leggo le circolari…", "Elaboro la richiesta…"), buffer.steps)
-        assertEquals("• Leggo le circolari…\n• Elaboro la richiesta…", buffer.buildSummary())
+        assertEquals(2, buffer.stepCount)
+        assertEquals("• Leggo le circolari…\n\n• Elaboro la richiesta…", buffer.buildSummary())
 
         buffer.appendThought("Prima verifico ")
         buffer.appendThought("le scadenze.")
-        assertEquals("Prima verifico le scadenze.", buffer.buildSummary())
+        assertEquals(
+            "• Leggo le circolari…\n\n• Elaboro la richiesta…\n\nPrima verifico le scadenze.",
+            buffer.buildSummary()
+        )
+        assertEquals(
+            listOf(
+                AssistantTraceEntry(AssistantTraceKind.STEP, title = "Leggo le circolari…"),
+                AssistantTraceEntry(AssistantTraceKind.STEP, title = "Elaboro la richiesta…"),
+                AssistantTraceEntry(AssistantTraceKind.THOUGHT, detail = "Prima verifico le scadenze.")
+            ),
+            buffer.entries
+        )
+    }
+
+    @Test
+    fun traceBufferPreservesMultiRoundEntriesAcrossThoughtReset() {
+        val buffer = AssistantTraceBuffer()
+        buffer.addStatus("Analizzo la richiesta…")
+        buffer.appendThought("Primo giro di pensiero.")
+        buffer.addStatus("Leggo la circolare n. 95…")
+        // Un reset sul nuovo giro non deve cancellare i passaggi o il pensiero del giro precedente.
+        buffer.resetThought()
+        buffer.appendThought("Secondo giro ")
+        buffer.appendThought("dopo la lettura.")
+        // Un pensiero ancora aperto può essere sostituito localmente senza toccare il resto.
+        buffer.resetThought()
+        buffer.appendThought("Secondo giro aggiornato.")
+
+        assertEquals(2, buffer.stepCount)
+        assertEquals(
+            listOf("Analizzo la richiesta…", "Leggo la circolare n. 95…"),
+            buffer.steps
+        )
+        assertEquals(
+            listOf(
+                AssistantTraceEntry(AssistantTraceKind.STEP, title = "Analizzo la richiesta…"),
+                AssistantTraceEntry(AssistantTraceKind.THOUGHT, detail = "Primo giro di pensiero."),
+                AssistantTraceEntry(AssistantTraceKind.STEP, title = "Leggo la circolare n. 95…"),
+                AssistantTraceEntry(AssistantTraceKind.THOUGHT, detail = "Secondo giro aggiornato.")
+            ),
+            buffer.entries
+        )
+        assertTrue(buffer.reasoning.contains("Primo giro di pensiero."))
+        assertTrue(buffer.reasoning.contains("Secondo giro aggiornato."))
+        assertFalse(buffer.reasoning.contains("dopo la lettura"))
     }
 
     @Test
