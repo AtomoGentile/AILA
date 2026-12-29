@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import circolareplus.data.remote.dto.AilaBriefKind
@@ -3638,7 +3639,7 @@ fun MainAppShell(
                         beyondViewportPageCount = 0,
                         // Su tablet e iPad si cambia tab dalla barra laterale: lo scorrimento
                         // orizzontale lo prendono le pagine (il PDF accanto alla lista, le card).
-                        userScrollEnabled = !useRail,
+                        userScrollEnabled = !useRail && !(selectedTab == MainTab.POLLS && showPollHistory),
                         key = { it },
                         // Al rilascio la pagina si posa con la molla di navigazione: Pixel appena
                         // elastica, Glass morbida e senza rimbalzo come iOS (la sceglie lo stile).
@@ -4501,34 +4502,76 @@ fun MainAppShell(
                             }
                             }
                         }
-                        MainTab.POLLS -> androidx.compose.animation.AnimatedContent(
-                            targetState = showPollHistory,
-                            transitionSpec = {
-                                if (AppTheme.isGlass && !AppTheme.reduceMotion) {
-                                    val dir = if (targetState) 1 else -1
-                                    (fadeIn(ailaFadeSpec(AilaDuration.Quick)) +
-                                        slideInHorizontally(ailaMoveSpec(AilaDuration.Standard)) { dir * it / 10 }) togetherWith
-                                        (fadeOut(ailaFadeSpec(AilaDuration.Quick)) +
-                                            slideOutHorizontally(ailaMoveSpec(AilaDuration.Quick)) { -dir * it / 10 })
-                                } else if (AppTheme.isGlass) {
-                                    ailaTabTransition()
-                                } else {
-                                    ailaPushTransition(forward = targetState)
-                                }
-                            },
-                            label = "pollHistory",
-                            modifier = Modifier.fillMaxSize().clipToBounds()
-                        ) { history ->
+                        MainTab.POLLS -> {
                             val onCreatePoll: (() -> Unit)? = if (isRepresentative) {
                                 {
                                     if (pollsSection == 1) showCreateRankingPollDialog = true
                                     else showCreatePollDialog = true
                                 }
                             } else null
+                            val renderRankingPolls: @Composable (Boolean) -> Unit = { isHistory ->
+                                LoadableContent(
+                                    isLoading = isRankingLoading && !rankingLoadedOnce,
+                                    error = rankingError,
+                                    onRetry = { rankingRefreshTrigger++ }
+                                ) {
+                                    val visibleRankingPolls = remember(rankingPolls, isHistory, briefRankingId) {
+                                        val filtered = rankingPolls.filter { it.isClosed == isHistory }
+                                        if (briefRankingId == null) filtered
+                                        else filtered.sortedByDescending { it.id == briefRankingId }
+                                    }
+                                    RankingPollsScreen(
+                                        polls = visibleRankingPolls,
+                                        showingHistory = isHistory,
+                                        totalStudents = rankingTotalStudents,
+                                        isRepresentative = isRepresentative,
+                                        submittingPollId = submittingRankingPollId,
+                                        onSubmitRanking = { pollId, optionIds ->
+                                            if (submittingRankingPollId == null) {
+                                                submittingRankingPollId = pollId
+                                                coroutineScope.launch {
+                                                    try {
+                                                        AppContainer.rankingPollsRepository.submitRanking(pollId, optionIds)
+                                                        // Si rilegge dal server: è lui a calcolare la classifica
+                                                        // della classe, che ora diventa visibile.
+                                                        rankingRefreshTrigger++
+                                                    } catch (e: Exception) {
+                                                        rankingError = "Invio non riuscito: ${e.message}"
+                                                    } finally {
+                                                        submittingRankingPollId = null
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onClosePoll = { pollId ->
+                                            coroutineScope.launch {
+                                                try {
+                                                    AppContainer.rankingPollsRepository.closePoll(pollId)
+                                                    rankingRefreshTrigger++
+                                                } catch (e: Exception) {
+                                                    rankingError = "Impossibile chiudere il sondaggio: ${e.message}"
+                                                }
+                                            }
+                                        },
+                                        onDeletePoll = { pollId ->
+                                            coroutineScope.launch {
+                                                try {
+                                                    AppContainer.rankingPollsRepository.deletePoll(pollId)
+                                                    rankingPolls = rankingPolls.filterNot { it.id == pollId }
+                                                } catch (e: Exception) {
+                                                    rankingError = "Impossibile eliminare: ${e.message}"
+                                                }
+                                            }
+                                        },
+                                        onCreatePoll = { showCreateRankingPollDialog = true }
+                                    )
+                                }
+                            }
+                            Box(modifier = Modifier.fillMaxSize()) {
                             Column(modifier = Modifier.fillMaxSize().background(AppTheme.BackgroundLight)) {
                                 circolareplus.ui.screens.PollNavigation(
                                     section = pollsSection,
-                                    showingHistory = history,
+                                    showingHistory = false,
                                     onSectionChange = { pollsSection = it },
                                     onHistoryChange = { showPollHistory = it },
                                     onCreate = onCreatePoll
@@ -4550,104 +4593,7 @@ fun MainAppShell(
                                     modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
                                 ) { section ->
                                 if (section == 1) {
-                                    LoadableContent(
-                                        isLoading = isRankingLoading && !rankingLoadedOnce,
-                                        error = rankingError,
-                                        onRetry = { rankingRefreshTrigger++ }
-                                    ) {
-                                        val visibleRankingPolls = remember(rankingPolls, history, briefRankingId) {
-                                            val filtered = rankingPolls.filter { it.isClosed == history }
-                                            if (briefRankingId == null) filtered
-                                            else filtered.sortedByDescending { it.id == briefRankingId }
-                                        }
-                                        RankingPollsScreen(
-                                            polls = visibleRankingPolls,
-                                            showingHistory = history,
-                                            totalStudents = rankingTotalStudents,
-                                            isRepresentative = isRepresentative,
-                                            submittingPollId = submittingRankingPollId,
-                                            onSubmitRanking = { pollId, optionIds ->
-                                                if (submittingRankingPollId == null) {
-                                                    submittingRankingPollId = pollId
-                                                    coroutineScope.launch {
-                                                        try {
-                                                            AppContainer.rankingPollsRepository.submitRanking(pollId, optionIds)
-                                                            // Si rilegge dal server: è lui a calcolare la classifica
-                                                            // della classe, che ora diventa visibile.
-                                                            rankingRefreshTrigger++
-                                                        } catch (e: Exception) {
-                                                            rankingError = "Invio non riuscito: ${e.message}"
-                                                        } finally {
-                                                            submittingRankingPollId = null
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            onClosePoll = { pollId ->
-                                                coroutineScope.launch {
-                                                    try {
-                                                        AppContainer.rankingPollsRepository.closePoll(pollId)
-                                                        rankingRefreshTrigger++
-                                                    } catch (e: Exception) {
-                                                        rankingError = "Impossibile chiudere il sondaggio: ${e.message}"
-                                                    }
-                                                }
-                                            },
-                                            onDeletePoll = { pollId ->
-                                                coroutineScope.launch {
-                                                    try {
-                                                        AppContainer.rankingPollsRepository.deletePoll(pollId)
-                                                        rankingPolls = rankingPolls.filterNot { it.id == pollId }
-                                                    } catch (e: Exception) {
-                                                        rankingError = "Impossibile eliminare: ${e.message}"
-                                                    }
-                                                }
-                                            },
-                                            onCreatePoll = { showCreateRankingPollDialog = true }
-                                        )
-                                    }
-                                } else if (history) {
-                                    PollHistoryScreen(
-                                        loadAssignmentPreview = { pollId, basis -> AppContainer.pollsRepository.previewAssignments(pollId, basis) },
-                                        publishRevision = { pollId, data ->
-                                            AppContainer.pollsRepository.publishRevision(pollId, data.basis, requireNotNull(data.revisionToken))
-                                            expandedResultsPollId = null
-                                            pollsRefreshTrigger++
-                                            reloadCalendar()
-                                        },
-                                        restoreRevision = { pollId, data ->
-                                            AppContainer.pollsRepository.restoreRevision(pollId, requireNotNull(data.activeRevisionId), requireNotNull(data.revisionToken))
-                                            expandedResultsPollId = null
-                                            pollsRefreshTrigger++
-                                            reloadCalendar()
-                                        },
-                                        polls = allPolls,
-                                        canManage = isRepresentative,
-                                        expandedPollId = expandedResultsPollId,
-                                        isLoadingResults = isLoadingPollResults,
-                                        resultsError = pollResultsError,
-                                        assignments = pollAssignments,
-                                        onToggleResults = { pollId ->
-                                            expandedResultsPollId = if (expandedResultsPollId == pollId) null else pollId
-                                        },
-                                        onDelete = { pollId ->
-                                            coroutineScope.launch {
-                                                try {
-                                                    AppContainer.pollsRepository.deletePoll(pollId)
-                                                    if (expandedResultsPollId == pollId) expandedResultsPollId = null
-                                                    pollsRefreshTrigger++
-                                                } catch (e: Exception) {
-                                                    pollResultsError = "Impossibile eliminare: ${e.message}"
-                                                }
-                                            }
-                                        },
-                                        loadCalendarSync = { pollId -> AppContainer.pollsRepository.previewCalendarSync(pollId) },
-                                        syncCalendar = { pollId, data, selectedIds ->
-                                            AppContainer.pollsRepository.syncCalendar(pollId, data.syncToken, selectedIds)
-                                            reloadCalendar()
-                                        },
-                                        exportPdf = { pollId -> AppContainer.pollsRepository.exportAssignmentsPdf(pollId) }
-                                    )
+                                    renderRankingPolls(false)
                                 } else {
                                 LoadableContent(
                                     isLoading = isPollLoading && !pollsLoadedOnce,
@@ -4810,6 +4756,100 @@ fun MainAppShell(
                                 }
                                 }
                             }
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showPollHistory,
+                                modifier = Modifier.fillMaxSize(),
+                                enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec())
+                                    else androidx.compose.animation.slideInVertically(ailaMoveSpec(AilaDuration.Standard)) { it } + fadeIn(ailaFadeSpec(AilaDuration.Quick)),
+                                exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                    else androidx.compose.animation.slideOutVertically(ailaMoveSpec(AilaDuration.Quick)) { it } + fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                            ) {
+                                androidx.compose.runtime.CompositionLocalProvider(
+                                    circolareplus.design.LocalBottomBarPadding provides 0.dp
+                                ) {
+                                    val glass = AppTheme.isGlass
+                                    Surface(
+                                        color = if (glass) AppTheme.GlassBase else AppTheme.FullScreenDialogSurface,
+                                        modifier = Modifier.fillMaxSize().semantics { paneTitle = "Storico sondaggi" }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize()
+                                                .then(if (glass) Modifier.ailaGlassBackdrop() else Modifier)
+                                        ) {
+                                            circolareplus.ui.screens.PollNavigation(
+                                                section = pollsSection,
+                                                showingHistory = true,
+                                                onSectionChange = { pollsSection = it },
+                                                onHistoryChange = { showPollHistory = it },
+                                                onCreate = onCreatePoll
+                                            )
+                                            androidx.compose.animation.AnimatedContent(
+                                                targetState = pollsSection,
+                                                transitionSpec = {
+                                                    if (AppTheme.reduceMotion) {
+                                                        fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                                    } else {
+                                                        val dir = if (targetState > initialState) 1 else -1
+                                                        (fadeIn(ailaFadeSpec(AilaDuration.Quick)) +
+                                                            slideInHorizontally(ailaMoveSpec(AilaDuration.Quick)) { dir * it / 16 }) togetherWith
+                                                            (fadeOut(ailaFadeSpec(AilaDuration.Quick)) +
+                                                                slideOutHorizontally(ailaMoveSpec(AilaDuration.Quick)) { -dir * it / 16 })
+                                                    }
+                                                },
+                                                label = "pollHistorySection",
+                                                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                                            ) { section ->
+                                                if (section == 1) {
+                                                    renderRankingPolls(true)
+                                                } else {
+                                                    PollHistoryScreen(
+                                                        loadAssignmentPreview = { pollId, basis -> AppContainer.pollsRepository.previewAssignments(pollId, basis) },
+                                                        publishRevision = { pollId, data ->
+                                                            AppContainer.pollsRepository.publishRevision(pollId, data.basis, requireNotNull(data.revisionToken))
+                                                            expandedResultsPollId = null
+                                                            pollsRefreshTrigger++
+                                                            reloadCalendar()
+                                                        },
+                                                        restoreRevision = { pollId, data ->
+                                                            AppContainer.pollsRepository.restoreRevision(pollId, requireNotNull(data.activeRevisionId), requireNotNull(data.revisionToken))
+                                                            expandedResultsPollId = null
+                                                            pollsRefreshTrigger++
+                                                            reloadCalendar()
+                                                        },
+                                                        polls = allPolls,
+                                                        canManage = isRepresentative,
+                                                        expandedPollId = expandedResultsPollId,
+                                                        isLoadingResults = isLoadingPollResults,
+                                                        resultsError = pollResultsError,
+                                                        assignments = pollAssignments,
+                                                        onToggleResults = { pollId ->
+                                                            expandedResultsPollId = if (expandedResultsPollId == pollId) null else pollId
+                                                        },
+                                                        onDelete = { pollId ->
+                                                            coroutineScope.launch {
+                                                                try {
+                                                                    AppContainer.pollsRepository.deletePoll(pollId)
+                                                                    if (expandedResultsPollId == pollId) expandedResultsPollId = null
+                                                                    pollsRefreshTrigger++
+                                                                } catch (e: Exception) {
+                                                                    pollResultsError = "Impossibile eliminare: ${e.message}"
+                                                                }
+                                                            }
+                                                        },
+                                                        loadCalendarSync = { pollId -> AppContainer.pollsRepository.previewCalendarSync(pollId) },
+                                                        syncCalendar = { pollId, data, selectedIds ->
+                                                            AppContainer.pollsRepository.syncCalendar(pollId, data.syncToken, selectedIds)
+                                                            reloadCalendar()
+                                                        },
+                                                        exportPdf = { pollId -> AppContainer.pollsRepository.exportAssignmentsPdf(pollId) }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            }
                         }
                     }
                     }
@@ -4837,7 +4877,7 @@ fun MainAppShell(
                     )
                 }
                 if (!useRail) FloatingTabBarImeOverlay(
-                    hidden = isVotingSocial || timetableOverlayVisible,
+                    hidden = isVotingSocial || timetableOverlayVisible || (selectedTab == MainTab.POLLS && showPollHistory),
                     selectedTab = selectedTab,
                     unreadTabs = unreadTabs,
                     onSelect = { selectedTab = it },
