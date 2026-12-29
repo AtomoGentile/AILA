@@ -1052,7 +1052,14 @@ fun MainAppShell(
     var isInGitaScreen by rememberSaveable { mutableStateOf(false) }
     var isInSettingsScreen by rememberSaveable { mutableStateOf(false) }
     var isInAiSettings by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(isInSettingsScreen) { if (!isInSettingsScreen) isInAiSettings = false }
+    // Schermata Privacy (informativa + toggle analytics anonime).
+    var isInPrivacySettingsScreen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(isInSettingsScreen) {
+        if (!isInSettingsScreen) {
+            isInAiSettings = false
+            isInPrivacySettingsScreen = false
+        }
+    }
     var isInAcaHub by rememberSaveable { mutableStateOf(false) }
     var isInLocalFiles by rememberSaveable { mutableStateOf(false) }
     var filesOpenedFromSettings by rememberSaveable { mutableStateOf(false) }
@@ -1127,8 +1134,6 @@ fun MainAppShell(
 
     // Diagnostica background (iOS), aperta dalle Impostazioni.
     var isInBackgroundDebugScreen by rememberSaveable { mutableStateOf(false) }
-    // Schermata Privacy (informativa + toggle analytics anonime).
-    var isInPrivacySettingsScreen by rememberSaveable { mutableStateOf(false) }
     var debugMenuUnlocked by remember { mutableStateOf(AppContainer.settings.isDebugMenuEnabled) }
 
     LaunchedEffect(user.id, user.privacyAcceptedVersion, user.requiredPrivacyVersion, user.analyticsEnabled) {
@@ -3063,7 +3068,25 @@ fun MainAppShell(
     LaunchedEffect(isInSearchScreen) {
         if (isInSearchScreen) explode = null
     }
+    LaunchedEffect(selectedTab, classSection, isInGitaScreen, isInForum, isInAssistantScreen, isInAcaHub) {
+        val section = when {
+            isInGitaScreen -> "gita"
+            isInForum -> "forum"
+            isInAssistantScreen || isInAcaHub -> "ai"
+            selectedTab == MainTab.CALENDAR -> "calendario"
+            selectedTab == MainTab.SEATMAP -> "mappa"
+            selectedTab == MainTab.POLLS -> "sondaggi"
+            selectedTab == MainTab.CLASS -> when (classSection) {
+                ClassSection.CIRCULARS -> "circolari"
+                ClassSection.BOARD -> "bacheca"
+                ClassSection.PERE -> "forum"
+            }
+            else -> null
+        }
+        if (section != null) AppContainer.analytics.trackSection(section)
+    }
     val shellRoute = when {
+        isInSettingsScreen && isInPrivacySettingsScreen -> ShellRoute.PRIVACY
         isInSettingsScreen && isInBackgroundDebugScreen -> ShellRoute.BACKGROUND_DEBUG
         isInSettingsScreen -> ShellRoute.SETTINGS
         localContent != null || remoteContent != null -> ShellRoute.CONTENT
@@ -5486,6 +5509,7 @@ fun MainAppShell(
                                 AppContainer.settings.userAiApiKey
                             },
                             onOpenSettings = {
+                                isInPrivacySettingsScreen = false
                                 isInBackgroundDebugScreen = false
                                 isInSettingsScreen = true
                             },
@@ -6469,7 +6493,7 @@ fun MainAppShell(
                 acaChatDraft=draft
                 acaChatContext=if((includeContext || acaAutoContext) && acaContextPermitted)acaPageContext else ""
                 acaOverlay=false;selectedCircularForDetail=null;paneCircular=null;eventDetailToShow=null
-                isInSettingsScreen=false;isInBackgroundDebugScreen=false;isInProfileScreen=false;isInClassRosterScreen=false
+                isInSettingsScreen=false;isInPrivacySettingsScreen=false;isInBackgroundDebugScreen=false;isInProfileScreen=false;isInClassRosterScreen=false
                 localContent=null;remoteContent=null;isInForum=false;isInAcaHub=false;isInLocalFiles=false
                 assistantMode=AssistantMode.GENERAL;isInAssistantScreen=true
             },

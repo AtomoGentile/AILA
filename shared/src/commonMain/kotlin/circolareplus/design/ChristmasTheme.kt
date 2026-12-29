@@ -209,8 +209,13 @@ private fun buildSnowflakes(count: Int): List<SnowflakeState> = List(count) { i 
  */
 @Composable
 fun ChristmasSnowfallOverlay(modifier: Modifier = Modifier) {
-    val staticMode = AppTheme.reduceMotion || AppTheme.liteEffects
-    val count = if (staticMode) 30 else 62
+    val staticMode = AppTheme.reduceMotion
+    val lite = AppTheme.liteEffects
+    val count = when {
+        staticMode -> 24
+        lite -> 32
+        else -> 62
+    }
     val flakes = remember(count) { buildSnowflakes(count) }
     val dark = AppTheme.isDarkMode
 
@@ -286,7 +291,7 @@ fun ChristmasSnowfallOverlay(modifier: Modifier = Modifier) {
             val radius = f.radiusDp.dp.toPx() * (if (f.kind == SnowflakeKind.DISTANT_SPECK) 1f else 0.95f + 0.05f * aspectAdjust)
             val alpha = if (dark) f.alpha * 0.85f else f.alpha * 0.95f
             val color = snowBase.copy(alpha = alpha)
-            val shadowColor = if (!dark && f.kind != SnowflakeKind.DISTANT_SPECK) {
+            val shadowColor = if (!dark && !lite && f.kind != SnowflakeKind.DISTANT_SPECK) {
                 ChristmasPalette.SnowShadowLight.copy(alpha = alpha * 0.20f)
             } else {
                 null
@@ -437,7 +442,7 @@ private fun DrawScope.drawBranchPair(
  */
 @Composable
 fun ChristmasGarlandDecoration(modifier: Modifier = Modifier) {
-    val staticMode = AppTheme.reduceMotion || AppTheme.liteEffects
+    val staticMode = AppTheme.reduceMotion
 
     Canvas(modifier = modifier.fillMaxWidth().height(26.dp)) {
         val w = size.width

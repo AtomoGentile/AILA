@@ -61,8 +61,9 @@ private fun installCrashCounter(onCrash: () -> Unit) {
     installCrashListenersJs(cb)
 }
 
-private fun installCrashListenersJs(onCrash: () -> Unit): Unit =
+private fun installCrashListenersJs(onCrash: () -> Unit) {
     js("window.addEventListener('error', function() { onCrash(); }); window.addEventListener('unhandledrejection', function() { onCrash(); });")
+}
 
 private fun hideSplash() {
     js("if (window.__ailaStartupReady) window.__ailaStartupReady(); var s = document.getElementById('aila-splash'); if (s) { s.classList.add('done'); setTimeout(function () { s.remove(); }, 400); }")
