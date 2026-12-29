@@ -1,11 +1,15 @@
 package circolareplus.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -102,7 +106,17 @@ fun PollHistoryScreen(
         // studenti avessero effettivamente inviato: usare submittedCount == totalStudents qui
         // escludeva i sondaggi chiusi in anticipo, che restavano bloccati (né attivi né in storico).
         val completedPolls = polls.filter { it.isCalculated && it.totalStudents > 0 }
-        if (completedPolls.isEmpty()) {
+        AnimatedContent(
+            targetState = completedPolls.isEmpty(),
+            transitionSpec = {
+                if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                else (fadeIn(ailaFadeSpec(AilaDuration.Quick)) + slideInVertically(ailaMoveSpec(AilaDuration.Quick)) { it / 24 }) togetherWith
+                    fadeOut(ailaFadeSpec(AilaDuration.Quick))
+            },
+            label = "pollHistoryEmptyState",
+            modifier = Modifier.fillMaxSize()
+        ) { isEmpty ->
+        if (isEmpty) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 SectionEmptyCard(
                     title = "Nessuno storico",
@@ -125,7 +139,11 @@ fun PollHistoryScreen(
             ) { index, poll ->
                 val isExpanded = expandedPollId == poll.id
                 AilaCard(modifier = Modifier.ailaAppear(index)) {
-                    Column(modifier = Modifier.padding(AppTheme.Space16)) {
+                    Column(
+                        modifier = Modifier
+                            .padding(AppTheme.Space16)
+                            .animateContentSize(ailaMoveSpec(AilaDuration.Quick))
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -236,24 +254,44 @@ fun PollHistoryScreen(
                                 Spacer(modifier = Modifier.height(AppTheme.Space4))
                                 HorizontalDivider(color = AppTheme.Hairline)
                                 Spacer(modifier = Modifier.height(AppTheme.Space12))
-                                when {
-                                    isLoadingResults -> Text(
-                                        "Calcolo risultati…",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AppTheme.TextFaint
-                                    )
-                                    resultsError != null -> Text(
-                                        resultsError,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AppTheme.TintRedInk
-                                    )
-                                    assignments.isEmpty() -> Text(
-                                        "Nessuna assegnazione (nessun voto ricevuto ancora).",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AppTheme.TextFaint
-                                    )
-                                    else -> Column(verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
-                                        assignments.forEach { a -> AssignmentRow(a) }
+                                val resultsPhase = when {
+                                    isLoadingResults -> "loading"
+                                    resultsError != null -> "error"
+                                    assignments.isEmpty() -> "empty"
+                                    else -> "ready"
+                                }
+                                AnimatedContent(
+                                    targetState = resultsPhase,
+                                    transitionSpec = {
+                                        if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                        else (fadeIn(ailaFadeSpec(AilaDuration.Quick)) + slideInVertically(ailaMoveSpec(AilaDuration.Quick)) { it / 16 }) togetherWith
+                                            fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                    },
+                                    label = "pollHistoryResultsPhase"
+                                ) { phase ->
+                                    when (phase) {
+                                        "loading" -> Text(
+                                            "Calcolo risultati…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = AppTheme.TextFaint
+                                        )
+                                        "error" -> Text(
+                                            resultsError.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = AppTheme.TintRedInk
+                                        )
+                                        "empty" -> Text(
+                                            "Nessuna assegnazione (nessun voto ricevuto ancora).",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = AppTheme.TextFaint
+                                        )
+                                        else -> Column(verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
+                                            assignments.forEachIndexed { rowIndex, a ->
+                                                Box(modifier = Modifier.ailaAppear(rowIndex)) {
+                                                    AssignmentRow(a)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -262,6 +300,7 @@ fun PollHistoryScreen(
                 }
 
             }
+        }
         }
     }
 }

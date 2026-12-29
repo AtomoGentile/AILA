@@ -7,8 +7,11 @@ import circolareplus.ai.providerName
 import circolareplus.domain.model.isStudyRelevantFor
 
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -82,6 +85,9 @@ import circolareplus.design.MaxFormWidth
 // circolareplus.design usate in questo file): va importata per poterla usare come Modifier.ailaPressable(...).
 import circolareplus.design.ailaPressable
 import circolareplus.design.ailaSpatialSpring
+import circolareplus.design.AilaDuration
+import circolareplus.design.ailaFadeSpec
+import circolareplus.design.ailaMoveSpec
 import circolareplus.design.ailaPushTransition
 import circolareplus.design.ailaTabTransition
 import circolareplus.design.ailaContainerReveal
@@ -4498,7 +4504,17 @@ fun MainAppShell(
                         MainTab.POLLS -> androidx.compose.animation.AnimatedContent(
                             targetState = showPollHistory,
                             transitionSpec = {
-                                if (AppTheme.isGlass) ailaTabTransition() else ailaPushTransition(forward = targetState)
+                                if (AppTheme.isGlass && !AppTheme.reduceMotion) {
+                                    val dir = if (targetState) 1 else -1
+                                    (fadeIn(ailaFadeSpec(AilaDuration.Quick)) +
+                                        slideInHorizontally(ailaMoveSpec(AilaDuration.Standard)) { dir * it / 10 }) togetherWith
+                                        (fadeOut(ailaFadeSpec(AilaDuration.Quick)) +
+                                            slideOutHorizontally(ailaMoveSpec(AilaDuration.Quick)) { -dir * it / 10 })
+                                } else if (AppTheme.isGlass) {
+                                    ailaTabTransition()
+                                } else {
+                                    ailaPushTransition(forward = targetState)
+                                }
                             },
                             label = "pollHistory",
                             modifier = Modifier.fillMaxSize().clipToBounds()
@@ -4517,7 +4533,23 @@ fun MainAppShell(
                                     onHistoryChange = { showPollHistory = it },
                                     onCreate = onCreatePoll
                                 )
-                                if (pollsSection == 1) {
+                                androidx.compose.animation.AnimatedContent(
+                                    targetState = pollsSection,
+                                    transitionSpec = {
+                                        if (AppTheme.reduceMotion) {
+                                            fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                        } else {
+                                            val dir = if (targetState > initialState) 1 else -1
+                                            (fadeIn(ailaFadeSpec(AilaDuration.Quick)) +
+                                                slideInHorizontally(ailaMoveSpec(AilaDuration.Quick)) { dir * it / 16 }) togetherWith
+                                                (fadeOut(ailaFadeSpec(AilaDuration.Quick)) +
+                                                    slideOutHorizontally(ailaMoveSpec(AilaDuration.Quick)) { -dir * it / 16 })
+                                        }
+                                    },
+                                    label = "pollsSection",
+                                    modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                                ) { section ->
+                                if (section == 1) {
                                     LoadableContent(
                                         isLoading = isRankingLoading && !rankingLoadedOnce,
                                         error = rankingError,
@@ -4774,6 +4806,7 @@ fun MainAppShell(
                                             }
                                         )
                                     }
+                                }
                                 }
                                 }
                             }
