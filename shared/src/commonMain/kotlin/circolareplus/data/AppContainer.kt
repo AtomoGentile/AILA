@@ -86,6 +86,9 @@ object AppContainer {
     val gitaRepository: GitaRepository by lazy { GitaRepository(api, pdfTextExtractor) }
     val rankingPollsRepository: RankingPollsRepository by lazy { RankingPollsRepository(api) }
     val fcmRepository: FcmRepository by lazy { FcmRepository(api, settings, pushTokenProvider) }
+    val analytics: circolareplus.data.analytics.AppAnalytics by lazy {
+        circolareplus.data.analytics.AppAnalytics(api, settings, appScope)
+    }
 
     val pdfTextExtractor: PdfTextExtractor by lazy { PdfTextExtractor() }
     val pushTokenProvider: PushTokenProvider by lazy { PushTokenProvider() }

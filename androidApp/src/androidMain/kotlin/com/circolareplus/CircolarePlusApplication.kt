@@ -37,5 +37,16 @@ class CircolarePlusApplication : Application() {
         // Notifica con tasto Stop mentre il modello sul telefono analizza una circolare: tiene
         // viva l'analisi anche con l'app in background.
         AnalysisForegroundService.observe(this)
+        // Contatore crash anonimo (solo il numero, nessuna traccia o dato personale).
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val settings = circolareplus.data.AppContainer.settings
+                if (settings.analyticsEnabled) {
+                    settings.pendingCrashCount = (settings.pendingCrashCount + 1).coerceAtMost(20)
+                }
+            }
+            previousHandler?.uncaughtException(thread, throwable)
+        }
     }
 }

@@ -38,6 +38,7 @@ import forumCalendarRoutes from './routes/forumCalendar';
 import contentRoutes from './routes/content';
 import acaOperations from './routes/acaOperations';
 import acaRoutes from './routes/aca';
+import analyticsRoutes from './routes/analytics';
 import { cleanupContent } from './services/content';
 import { forumResolutionNudges } from './services/forum';
 import { adminPage } from './routes/adminPage';
@@ -100,6 +101,7 @@ app.route('/api/forum', forumRoutes);
 app.route('/api/content', contentRoutes);
 app.route('/api/aca/operations', acaOperations);
 app.route('/api/aca', acaRoutes);
+app.route('/api/analytics', analyticsRoutes);
 // Pagina per emettere i codici Rappresentante dal browser (routes/adminPage.ts).
 app.get('/admin', adminPage);
 

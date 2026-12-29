@@ -38,6 +38,7 @@ class ProposalsRepository(private val api: ApiClient) {
             "/api/proposals",
             CreateProposalRequestDto(title, description, category, isAnonymous, attachmentIds)
         )
+        circolareplus.data.AppContainer.analytics.trackAction("proposal_created")
     }
 
     /**
@@ -61,7 +62,12 @@ class ProposalsRepository(private val api: ApiClient) {
 
     /** voteType: 1 (favorevole), -1 (contrario), 0 (rimuovi il proprio voto). */
     suspend fun vote(proposalId: String, voteType: Int): VoteProposalResponseDto =
-        api.post("/api/proposals/$proposalId/vote", VoteProposalRequestDto(voteType))
+        api.post<VoteProposalRequestDto, VoteProposalResponseDto>(
+            "/api/proposals/$proposalId/vote",
+            VoteProposalRequestDto(voteType)
+        ).also {
+            if (voteType != 0) circolareplus.data.AppContainer.analytics.trackAction("vote_cast")
+        }
 
     /**
      * Solo Rappresentante: unico modo per cambiare stato di una proposta. Chiudendo (`CHIUSA`)
@@ -123,6 +129,7 @@ class ProposalsRepository(private val api: ApiClient) {
             "/api/proposals/$proposalId/comments",
             AddCommentRequestDto(content, isAnonymous)
         )
+        circolareplus.data.AppContainer.analytics.trackAction("comment_created")
     }
 
     // --- Svelamento dell'autore anonimo -------------------------------------------------------

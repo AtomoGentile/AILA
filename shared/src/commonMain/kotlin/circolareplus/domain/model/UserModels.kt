@@ -15,7 +15,10 @@ data class User(
     val firstName: String,
     val lastName: String,
     val username: String,
-    val role: UserRole = UserRole.STUDENT
+    val role: UserRole = UserRole.STUDENT,
+    val privacyAcceptedVersion: String? = null,
+    val requiredPrivacyVersion: String? = null,
+    val analyticsEnabled: Boolean = true
 )
 
 @Serializable

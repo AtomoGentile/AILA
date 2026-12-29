@@ -206,11 +206,15 @@ class AilaCloudClassifier(
             is AilaChatResult.Failure -> first.reason
         }
 
-        if (prompt.feature != AiFeature.CHAT) return AiTextResult.Failure(firstReason)
+        if (prompt.feature != AiFeature.CHAT) {
+            circolareplus.data.AppContainer.analytics.trackError("ai")
+            return AiTextResult.Failure(firstReason)
+        }
         emitAssistantStatus("AILA Cloud non disponibile, passo alla riserva…")
         val fallback = personal.generateAnswer(prompt)
         if (fallback is AiTextResult.Success) return fallback
         val fallbackReason = (fallback as AiTextResult.Failure).reason
+        circolareplus.data.AppContainer.analytics.trackError("ai")
 
         return AiTextResult.Failure(
             when ((first as? AilaChatResult.Failure)?.isDailyQuota) {

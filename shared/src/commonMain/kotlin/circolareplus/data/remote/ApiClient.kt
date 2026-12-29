@@ -71,7 +71,7 @@ object ConnectivityState {
      * Wi-Fi senza Internet (o a pagamento) fa aspettare il timeout intero a ogni richiesta, e
      * l'app sembrerebbe bloccata. Passata la finestra si riprova la rete.
      */
-    internal fun shouldSkipNetwork(): Boolean =
+    @PublishedApi internal fun shouldSkipNetwork(): Boolean =
         isOffline && currentTimeMillis() - lastFailureMillis < 20_000L
 
     @PublishedApi internal fun markOnline() {
@@ -220,6 +220,9 @@ class ApiClient(
             // Il server ha risposto: la rete c'e'. Se pero' e' giu' (5xx) meglio i dati salvati
             // di una schermata d'errore.
             ConnectivityState.markOnline()
+            if (e.statusCode >= 500) {
+                circolareplus.data.AppContainer.analytics.trackError("sync")
+            }
             if (offlineCopy && e.statusCode >= 500) readOffline(name) ?: throw e else throw e
         } catch (e: Exception) {
             ConnectivityState.markOffline()
@@ -254,6 +257,23 @@ class ApiClient(
             }
         }
         return withContext(Dispatchers.Default) { apiJson.decodeFromString(text) }
+    }
+
+    /** Invio best-effort che non altera ConnectivityState ne' propaga eccezioni (usato per analytics). */
+    suspend inline fun <reified B> postSilent(path: String, body: B): Boolean {
+        if (ConnectivityState.shouldSkipNetwork()) return false
+        return try {
+            val response = client.post(baseUrl + path) {
+                authHeader()
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+            response.status.isSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
     }
 
     suspend inline fun <reified B, reified T> put(path: String, body: B, auth: Boolean = true): T {

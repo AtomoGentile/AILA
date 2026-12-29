@@ -48,7 +48,9 @@ data class RegisterWithClassRequestDto(
     /** Codice della classe (lo vede il Rappresentante): serve per entrare in una classe che ha gia' iscritti. */
     val classCode: String? = null,
     /** Ore di lezione al giorno (5 o 6) della classe: conta solo per chi la crea, il primo Rappresentante. */
-    val lessonHours: Int? = null
+    val lessonHours: Int? = null,
+    /** Versione dell'informativa sulla privacy accettata durante la registrazione. */
+    val acceptedPrivacyVersion: String? = null
 )
 
 // --- Password e codice classe ------------------------------------------------------------------

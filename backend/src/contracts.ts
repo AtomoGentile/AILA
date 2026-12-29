@@ -39,6 +39,9 @@ export interface UserDto {
   heightCm: number | null;
   priorityPass: boolean;
   notificationBoardEnabled: boolean;
+  privacyAcceptedVersion: string | null;
+  requiredPrivacyVersion: string;
+  analyticsEnabled: boolean;
 }
 
 export interface LoginResponse {

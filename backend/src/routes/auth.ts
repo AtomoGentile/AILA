@@ -5,6 +5,7 @@
 import { Hono } from 'hono';
 import type { Env, UserRole } from '../types';
 import { nameCase } from '../names';
+import { CURRENT_PRIVACY_VERSION } from '../privacy';
 import {
   DEFAULT_LESSON_HOURS,
   classIdFromLabel,
@@ -86,9 +87,10 @@ auth.post('/register', async (c) => {
     // Ore di lezione al giorno (5 o 6) della classe. Conta solo quando la registrazione la crea,
     // cioe' per il primo Rappresentante: dopo, la cambia lui dalla Scheda Classe.
     lessonHours?: number | null;
+    acceptedPrivacyVersion?: string | null;
   }>();
 
-  const { username, password, heightCm, representativeCode, classLabel, classCode } = body;
+  const { username, password, heightCm, representativeCode, classLabel, classCode, acceptedPrivacyVersion } = body;
   // Grafia unica "Prima Maiuscola" (vedi names.ts): qui e' la fonte, tutto il resto la legge.
   const firstName = typeof body.firstName === 'string' ? nameCase(body.firstName) : '';
   const lastName = typeof body.lastName === 'string' ? nameCase(body.lastName) : '';
@@ -219,6 +221,11 @@ auth.post('/register', async (c) => {
     return c.json({ error: 'Codice Rappresentante già usato: ne serve uno nuovo' }, 400);
   }
 
+  const savedPrivacyVersion =
+    typeof acceptedPrivacyVersion === 'string' && acceptedPrivacyVersion.trim() === CURRENT_PRIVACY_VERSION
+      ? CURRENT_PRIVACY_VERSION
+      : null;
+
   try {
     await c.env.DB.batch([
       // OR IGNORE: se due studenti della stessa classe si registrano nello stesso momento, la
@@ -228,8 +235,9 @@ auth.post('/register', async (c) => {
       ).bind(classId, normalizedLabel, lessonHours),
 
       c.env.DB.prepare(
-        'INSERT INTO users (id, first_name, last_name, username, password_hash, role, class_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
-      ).bind(userId, firstName, lastName, usernameLower, storedHash, role, classId),
+        `INSERT INTO users (id, first_name, last_name, username, password_hash, role, class_id, privacy_accepted_version, privacy_accepted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IS NOT NULL THEN CURRENT_TIMESTAMP ELSE NULL END)`
+      ).bind(userId, firstName, lastName, usernameLower, storedHash, role, classId, savedPrivacyVersion, savedPrivacyVersion),
 
       c.env.DB.prepare(
         'INSERT INTO student_profiles (user_id, height_cm) VALUES (?, ?)'
@@ -260,6 +268,9 @@ auth.post('/register', async (c) => {
       heightCm,
       classId,
       classLabel: normalizedLabel,
+      privacyAcceptedVersion: savedPrivacyVersion,
+      requiredPrivacyVersion: CURRENT_PRIVACY_VERSION,
+      analyticsEnabled: true,
     },
   }, 201);
 });
@@ -296,7 +307,8 @@ auth.post('/login', async (c) => {
 
   const user = await c.env.DB.prepare(
     `SELECT u.id, u.first_name, u.last_name, u.username, u.password_hash, u.role,
-            u.class_id, cl.label AS class_label,
+            u.class_id, u.privacy_accepted_version, u.analytics_opt_out,
+            cl.label AS class_label,
             sp.height_cm, sp.priority_pass, sp.notification_board_enabled
      FROM users u
      LEFT JOIN classes cl ON cl.id = u.class_id
@@ -310,6 +322,8 @@ auth.post('/login', async (c) => {
     password_hash: string;
     role: string;
     class_id: string | null;
+    privacy_accepted_version: string | null;
+    analytics_opt_out: number | null;
     class_label: string | null;
     height_cm: number | null;
     priority_pass: number | null;
@@ -356,6 +370,9 @@ auth.post('/login', async (c) => {
       heightCm: user.height_cm,
       priorityPass: Boolean(user.priority_pass),
       notificationBoardEnabled: Boolean(user.notification_board_enabled ?? 1),
+      privacyAcceptedVersion: user.privacy_accepted_version ?? null,
+      requiredPrivacyVersion: CURRENT_PRIVACY_VERSION,
+      analyticsEnabled: !Boolean(user.analytics_opt_out ?? 0),
     },
   });
 });
@@ -410,7 +427,9 @@ auth.post('/reset-password', async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    `SELECT u.id, u.username, u.role, u.class_id, u.first_name, u.last_name, cl.label AS class_label,
+    `SELECT u.id, u.username, u.role, u.class_id, u.first_name, u.last_name,
+            u.privacy_accepted_version, u.analytics_opt_out,
+            cl.label AS class_label,
             sp.height_cm, sp.priority_pass, sp.notification_board_enabled,
             r.code_hash, r.expires_at
      FROM users u
@@ -425,6 +444,8 @@ auth.post('/reset-password', async (c) => {
     class_id: string | null;
     first_name: string;
     last_name: string;
+    privacy_accepted_version: string | null;
+    analytics_opt_out: number | null;
     class_label: string | null;
     height_cm: number | null;
     priority_pass: number | null;
@@ -469,6 +490,9 @@ auth.post('/reset-password', async (c) => {
       heightCm: row.height_cm,
       priorityPass: Boolean(row.priority_pass),
       notificationBoardEnabled: Boolean(row.notification_board_enabled ?? 1),
+      privacyAcceptedVersion: row.privacy_accepted_version ?? null,
+      requiredPrivacyVersion: CURRENT_PRIVACY_VERSION,
+      analyticsEnabled: !Boolean(row.analytics_opt_out ?? 0),
     },
   });
 });

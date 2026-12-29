@@ -4,6 +4,7 @@
 // =============================================================================
 
 import { Hono } from 'hono';
+import { CURRENT_PRIVACY_VERSION } from '../privacy';
 import type { Env, JWTPayload, UserRole } from '../types';
 import { authMiddleware, issueToken } from '../auth';
 import { nameCase } from '../names';
@@ -318,7 +319,8 @@ passkeys.post('/login/verify', async (c) => {
   const row = await c.env.DB.prepare(
     `SELECT p.credential_id, p.public_key_spki, p.algorithm, p.sign_count,
             u.id, u.first_name, u.last_name, u.username, u.password_hash, u.role,
-            u.class_id, cl.label AS class_label,
+            u.class_id, u.privacy_accepted_version, u.analytics_opt_out,
+            cl.label AS class_label,
             sp.height_cm, sp.priority_pass, sp.notification_board_enabled
      FROM user_passkeys p
      JOIN users u ON u.id = p.user_id
@@ -337,6 +339,8 @@ passkeys.post('/login/verify', async (c) => {
     password_hash: string;
     role: string;
     class_id: string | null;
+    privacy_accepted_version: string | null;
+    analytics_opt_out: number | null;
     class_label: string | null;
     height_cm: number | null;
     priority_pass: number | null;
@@ -392,6 +396,9 @@ passkeys.post('/login/verify', async (c) => {
       heightCm: row.height_cm,
       priorityPass: Boolean(row.priority_pass),
       notificationBoardEnabled: Boolean(row.notification_board_enabled ?? 1),
+      privacyAcceptedVersion: row.privacy_accepted_version ?? null,
+      requiredPrivacyVersion: CURRENT_PRIVACY_VERSION,
+      analyticsEnabled: !Boolean(row.analytics_opt_out ?? 0),
     },
   });
 });

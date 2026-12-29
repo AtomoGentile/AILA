@@ -10,6 +10,7 @@
 // the provider's own quota is an additional limit. Circular cron summaries remain separate.
 
 import { Hono } from 'hono';
+import { recordServerAnalyticsError } from '../services/analytics';
 import {bodyLimit} from 'hono/body-limit';
 import type { Env, JWTPayload } from '../types';
 import { authMiddleware } from '../auth';
@@ -187,6 +188,7 @@ ai.post('/chat', bodyLimit({maxSize:256*1024}), async (c) => {
     // messaggio finisce l'inizio reale dell'errore: se (come gia' capitato per Gemini)
     // compaiono problemi inattesi, in app si possono capire, senza indovinare.
     console.error(`[Ai] errore da Workers AI su ${MODEL}:`, messageOf(err));
+    await recordServerAnalyticsError(c.env, 'ai');
     return c.json({
       error: `Il servizio AI non e\' stato in grado di rispondere: ${messageOf(err).slice(0, 240)}`,
       reason: 'AI_ERROR',
@@ -205,6 +207,7 @@ ai.post('/chat', bodyLimit({maxSize:256*1024}), async (c) => {
       ? result.response.trim()
       : '';
   if (!text) {
+    await recordServerAnalyticsError(c.env, 'ai');
     return c.json({ error: 'Il modello ha risposto vuoto' , reason: 'AI_ERROR' }, 502);
   }
   return c.json(reasoning ? { text, model: MODEL, reasoning } : { text, model: MODEL });

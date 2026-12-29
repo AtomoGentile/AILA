@@ -72,6 +72,10 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT CHECK(role IN ('STUDENT', 'REPRESENTATIVE', 'SECURITY_GUARD')) NOT NULL DEFAULT 'STUDENT',
     class_id TEXT NOT NULL DEFAULT 'DEFAULT_CLASS' REFERENCES classes(id),
     signature_expires_at TEXT,
+    privacy_accepted_version TEXT,
+    privacy_accepted_at DATETIME,
+    analytics_opt_out INTEGER NOT NULL DEFAULT 0,
+    analytics_admin_excluded INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -942,3 +946,33 @@ CREATE TABLE IF NOT EXISTS seat_row_rotation_resets (
 );
 CREATE INDEX IF NOT EXISTS idx_seat_row_rotation_resets_class
     ON seat_row_rotation_resets(class_id, student_id, reset_at DESC);
+
+-- Analytics privacy-first di sviluppo (nessun orario preciso, nessun IP, nessun contenuto).
+CREATE TABLE IF NOT EXISTS analytics_daily_presence (
+    day TEXT NOT NULL,
+    anon_id TEXT NOT NULL,
+    platform TEXT NOT NULL CHECK (platform IN ('android', 'ios', 'pwa')),
+    app_version TEXT NOT NULL,
+    PRIMARY KEY (day, anon_id)
+);
+CREATE INDEX IF NOT EXISTS idx_analytics_presence_day ON analytics_daily_presence(day);
+CREATE INDEX IF NOT EXISTS idx_analytics_presence_anon_day ON analytics_daily_presence(anon_id, day);
+
+CREATE TABLE IF NOT EXISTS analytics_daily_sections (
+    day TEXT NOT NULL,
+    anon_id TEXT NOT NULL,
+    section TEXT NOT NULL CHECK (section IN ('circolari', 'calendario', 'bacheca', 'mappa', 'gita', 'forum', 'sondaggi', 'ai')),
+    opens INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (day, anon_id, section)
+);
+CREATE INDEX IF NOT EXISTS idx_analytics_sections_day ON analytics_daily_sections(day);
+
+CREATE TABLE IF NOT EXISTS analytics_daily_counters (
+    day TEXT NOT NULL,
+    metric TEXT NOT NULL,
+    platform TEXT NOT NULL CHECK (platform IN ('android', 'ios', 'pwa', 'server')),
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, metric, platform)
+);
+CREATE INDEX IF NOT EXISTS idx_analytics_counters_day ON analytics_daily_counters(day);
+

@@ -2,6 +2,7 @@
 // CIRCOLARE+ — Users Routes (rotte /api/users)
 // =============================================================================
 
+import { CURRENT_PRIVACY_VERSION } from '../privacy';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { Env, JWTPayload } from '../types';
@@ -37,7 +38,9 @@ users.get('/me', async (c) => {
 
   const user = await c.env.DB.prepare(
     `SELECT u.id, u.first_name, u.last_name, u.username, u.role, u.created_at,
-            u.class_id, u.signature_expires_at, cl.label AS class_label,
+            u.class_id, u.signature_expires_at,
+            u.privacy_accepted_version, u.analytics_opt_out,
+            cl.label AS class_label,
             sp.height_cm, sp.priority_pass, sp.notification_board_enabled
      FROM users u
      LEFT JOIN classes cl ON cl.id = u.class_id
@@ -52,6 +55,8 @@ users.get('/me', async (c) => {
     created_at: string;
     class_id: string | null;
     signature_expires_at: string | null;
+    privacy_accepted_version: string | null;
+    analytics_opt_out: number | null;
     class_label: string | null;
     height_cm: number | null;
     priority_pass: number | null;
@@ -73,7 +78,47 @@ users.get('/me', async (c) => {
     priorityPass: Boolean(user.priority_pass),
     notificationBoardEnabled: Boolean(user.notification_board_enabled ?? 1),
     signatureExpiresAt: user.signature_expires_at,
+    privacyAcceptedVersion: user.privacy_accepted_version ?? null,
+    requiredPrivacyVersion: CURRENT_PRIVACY_VERSION,
+    analyticsEnabled: !Boolean(user.analytics_opt_out ?? 0),
   });
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/users/me/privacy-accept — Registra l'accettazione dell'informativa
+// ---------------------------------------------------------------------------
+users.post('/me/privacy-accept', async (c) => {
+  const payload = c.get('jwtPayload');
+  const body = await c.req.json<{ version?: unknown }>();
+  const version = typeof body.version === 'string' ? body.version.trim() : '';
+  if (version !== CURRENT_PRIVACY_VERSION) {
+    return c.json(
+      { error: `Versione informativa non aggiornata (richiesta: ${CURRENT_PRIVACY_VERSION})` },
+      400
+    );
+  }
+  await c.env.DB.prepare(
+    'UPDATE users SET privacy_accepted_version = ?, privacy_accepted_at = CURRENT_TIMESTAMP WHERE id = ?'
+  )
+    .bind(CURRENT_PRIVACY_VERSION, payload.sub)
+    .run();
+  return c.json({ success: true, privacyAcceptedVersion: CURRENT_PRIVACY_VERSION });
+});
+
+// ---------------------------------------------------------------------------
+// PUT /api/users/me/analytics — Attiva/disattiva la raccolta analytics anonime
+// ---------------------------------------------------------------------------
+users.put('/me/analytics', async (c) => {
+  const payload = c.get('jwtPayload');
+  const body = await c.req.json<{ enabled?: unknown }>();
+  if (typeof body.enabled !== 'boolean') {
+    return c.json({ error: 'Valore enabled non valido' }, 400);
+  }
+  const optOut = body.enabled ? 0 : 1;
+  await c.env.DB.prepare('UPDATE users SET analytics_opt_out = ? WHERE id = ?')
+    .bind(optOut, payload.sub)
+    .run();
+  return c.json({ success: true, analyticsEnabled: body.enabled });
 });
 
 // ---------------------------------------------------------------------------

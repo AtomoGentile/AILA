@@ -137,6 +137,7 @@ fun SettingsScreen(
     showDebugMenu: Boolean = false,
     onUnlockDebugMenu: () -> Unit = {},
     onOpenBackgroundDebug: () -> Unit = {},
+    onOpenPrivacySettings: () -> Unit = {},
     onBackClick: () -> Unit,
     aiOnly: Boolean = false,
     onOpenLocalFiles: () -> Unit = {},
@@ -179,7 +180,6 @@ fun SettingsScreen(
         installedCache.getOrPut(model.id) { isLocalModelInstalled(model) }
     var selectedModelIdState by remember { mutableStateOf(selectedLocalModelId) }
     var orphansCleared by remember { mutableStateOf(false) }
-    var showPrivacy by remember { mutableStateOf(false) }
     val activeModel = remember(selectedModelIdState, localModels) {
         localModels.firstOrNull { it.id == selectedModelIdState } ?: localModels.firstOrNull()
     }
@@ -1220,24 +1220,12 @@ fun SettingsScreen(
                         }
                         AilaListRow(
                             title = "Privacy",
-                            subtitle = if (showPrivacy) "Tocca per chiudere" else "Come vengono trattati i tuoi dati",
+                            subtitle = "Informativa e raccolta dati anonimi",
                             tint = AppTheme.TintSlate,
-                            showChevron = false,
-                            onClick = { showPrivacy = !showPrivacy },
+                            showChevron = true,
+                            onClick = onOpenPrivacySettings,
                             icon = { AppIcons.Lock(modifier = Modifier.size(19.dp), color = AppTheme.TintSlateInk) }
                         )
-                        if (showPrivacy) {
-                            PrivacyPolicyContent(modifier = Modifier.padding(AppTheme.Space16))
-                        }
-                        if (showDebugMenu) {
-                            AilaListRow(
-                                title = "Diagnostica background",
-                                subtitle = "Log dei risvegli e simulazione",
-                                tint = AppTheme.TintSlate,
-                                onClick = onOpenBackgroundDebug,
-                                icon = { AppIcons.Refresh(modifier = Modifier.size(19.dp), color = AppTheme.TintSlateInk) }
-                            )
-                        }
                     }
             
                 }

@@ -16,6 +16,11 @@ import { inBackground } from '../services/background';
 import { notifyUser } from '../services/fcm';
 import { issuePasswordResetCode } from '../services/passwordReset';
 import {
+  getAnalyticsReport,
+  isValidPeriod,
+  todayIsoDay,
+} from '../services/analytics';
+import {
   INVITE_DEFAULT_TTL_DAYS,
   INVITE_MAX_COUNT,
   INVITE_MAX_TTL_DAYS,
@@ -165,6 +170,101 @@ admin.delete('/representative-invites/:id', async (c) => {
   const res = await c.env.DB.prepare('DELETE FROM representative_invites WHERE id = ? AND used_by IS NULL')
     .bind(c.req.param('id')).run();
   if ((res.meta?.changes ?? 0) === 0) return c.json({ error: 'Codice non trovato o già usato' }, 404);
+  return c.json({ success: true });
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/admin/analytics?mode=month|year&period=YYYY-MM|YYYY
+// ---------------------------------------------------------------------------
+admin.get('/analytics', async (c) => {
+  const modeParam = c.req.query('mode') === 'year' ? 'year' : 'month';
+  const today = todayIsoDay();
+  const defaultPeriod = modeParam === 'year' ? today.slice(0, 4) : today.slice(0, 7);
+  const period = (c.req.query('period') ?? defaultPeriod).trim();
+  if (!isValidPeriod(modeParam, period)) {
+    return c.json(
+      { error: modeParam === 'year' ? 'Periodo non valido (usa YYYY)' : 'Periodo non valido (usa YYYY-MM)' },
+      400
+    );
+  }
+  const report = await getAnalyticsReport(c.env, modeParam, period);
+  c.header('Cache-Control', 'no-store');
+  return c.json(report);
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/admin/analytics/exclusions — Utenti esclusi manualmente dall'admin
+// ---------------------------------------------------------------------------
+admin.get('/analytics/exclusions', async (c) => {
+  const rows = await c.env.DB.prepare(
+    `SELECT u.id, u.username, u.role, u.class_id, cl.label AS class_label
+     FROM users u
+     LEFT JOIN classes cl ON cl.id = u.class_id
+     WHERE u.analytics_admin_excluded = 1
+     ORDER BY u.username ASC`
+  ).all<{
+    id: string;
+    username: string;
+    role: string;
+    class_id: string;
+    class_label: string | null;
+  }>();
+  c.header('Cache-Control', 'no-store');
+  return c.json({
+    exclusions: rows.results.map((r) => ({
+      id: r.id,
+      username: r.username,
+      role: r.role,
+      classLabel: r.class_label ?? r.class_id.replace(/^CLASS_/, '').replace(/_/g, ' '),
+    })),
+  });
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/admin/analytics/exclusions — Scollega un utente dalle analytics
+// ---------------------------------------------------------------------------
+admin.post('/analytics/exclusions', async (c) => {
+  const body = await c.req.json<{ username?: unknown; classLabel?: unknown }>();
+  const username = typeof body.username === 'string' ? body.username.trim().replace(/^@/, '').toLowerCase() : '';
+  if (!username) return c.json({ error: 'Inserisci lo username da scollegare' }, 400);
+
+  const rawClass = typeof body.classLabel === 'string' ? body.classLabel.trim() : '';
+  const classLabel = rawClass ? normalizeClassLabel(rawClass) : null;
+  if (rawClass && !classLabel) return c.json({ error: 'Classe non valida' }, 400);
+
+  const target = classLabel
+    ? await c.env.DB.prepare('SELECT id, username, role, class_id FROM users WHERE username = ? AND class_id = ?')
+        .bind(username, classIdFromLabel(classLabel))
+        .first<{ id: string; username: string; role: string; class_id: string }>()
+    : await c.env.DB.prepare('SELECT id, username, role, class_id FROM users WHERE username = ?')
+        .bind(username)
+        .first<{ id: string; username: string; role: string; class_id: string }>();
+
+  if (!target) return c.json({ error: 'Utente non trovato' }, 404);
+
+  await c.env.DB.prepare('UPDATE users SET analytics_admin_excluded = 1 WHERE id = ?')
+    .bind(target.id)
+    .run();
+
+  return c.json({
+    success: true,
+    user: {
+      id: target.id,
+      username: target.username,
+      role: target.role,
+      classLabel: classLabel ?? target.class_id.replace(/^CLASS_/, '').replace(/_/g, ' '),
+    },
+  });
+});
+
+// ---------------------------------------------------------------------------
+// DELETE /api/admin/analytics/exclusions/:id — Ricollega un utente alle analytics
+// ---------------------------------------------------------------------------
+admin.delete('/analytics/exclusions/:id', async (c) => {
+  const res = await c.env.DB.prepare('UPDATE users SET analytics_admin_excluded = 0 WHERE id = ?')
+    .bind(c.req.param('id'))
+    .run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: 'Utente non trovato' }, 404);
   return c.json({ success: true });
 });
 

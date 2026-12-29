@@ -28,6 +28,7 @@ fun main() {
     // Service worker, notifiche push, rientro in primo piano (come onStart/onResume su Android).
     circolareplus.web.installWebLifecycle()
     circolareplus.platform.initializeWebContentIngress()
+    installCrashCounter { AppContainer.analytics.trackError("crash") }
 
     // La copia offline sta in IndexedDB (asincrona) ma l'app la legge in modo sincrono: va caricata
     // in memoria prima che parta la UI. Nel frattempo si vede la schermata di avvio di index.html.
@@ -54,6 +55,14 @@ private fun viewportContainerId(): String? =
     js("document.getElementById('aila-viewport') ? 'aila-viewport' : null")
 
 private fun a11yRequested(): Boolean = js("window.__ailaA11y === true")
+
+private fun installCrashCounter(onCrash: () -> Unit) {
+    val cb: () -> Unit = onCrash
+    installCrashListenersJs(cb)
+}
+
+private fun installCrashListenersJs(onCrash: () -> Unit): Unit =
+    js("window.addEventListener('error', function() { onCrash(); }); window.addEventListener('unhandledrejection', function() { onCrash(); });")
 
 private fun hideSplash() {
     js("if (window.__ailaStartupReady) window.__ailaStartupReady(); var s = document.getElementById('aila-splash'); if (s) { s.classList.add('done'); setTimeout(function () { s.remove(); }, 400); }")

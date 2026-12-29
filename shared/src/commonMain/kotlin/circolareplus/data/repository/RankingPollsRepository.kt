@@ -21,6 +21,7 @@ class RankingPollsRepository(private val api: ApiClient) {
     /** Invia o sostituisce la propria classifica: [optionIds] deve contenere tutte le opzioni. */
     suspend fun submitRanking(pollId: String, optionIds: List<String>) {
         api.put<SubmitRankingRequestDto, SuccessDto>("/api/ranking-polls/$pollId/ranking", SubmitRankingRequestDto(optionIds))
+        circolareplus.data.AppContainer.analytics.trackAction("vote_cast")
     }
 
     /** Solo Rappresentante: da qui in poi le classifiche non si cambiano più. */

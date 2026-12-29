@@ -1,5 +1,7 @@
 # Privacy di AILA
 
+**Versione informativa:** `2026-12-29`. Per utilizzare AILA è necessario accettare questa informativa; ad ogni aggiornamento sostanziale ti verrà chiesto di accettare la nuova versione prima di continuare a usare l’app.
+
 AILA è un progetto scolastico non commerciale per la classe, senza pubblicità, statistiche pubblicitarie o profilazione. Titolare: Simone Bianchin. Per richieste chiedi di persona o usa la pagina del progetto: https://github.com/AtomoGentile/AILA.
 
 ## Dati e visibilità
@@ -7,6 +9,15 @@ AILA è un progetto scolastico non commerciale per la classe, senza pubblicità,
 L’app tratta nome, cognome, nome utente, classe e impronta della password; altezza a scaglioni e preferenze per la mappa posti; voti di sondaggi e proposte; eventi, messaggi e file che scegli di condividere; identificatori per le notifiche. Non raccoglie posizione o contatti. Il microfono viene attivato soltanto su richiesta, con il permesso del sistema.
 
 Educazione tra pere è visibile alla classe. Puoi usare il nome reale o uno pseudonimo stabile nella singola discussione: OP per l’autore, Pera educata e un numero per gli altri partecipanti anonimi. Il server conserva il collegamento necessario per permessi, moderazione e notifiche; gli altri partecipanti non ricevono l’identità reale dietro lo pseudonimo. Messaggi e discussioni non scadono per inattività. Risoluzione e risposta in evidenza sono indipendenti; il promemoria dopo tre giorni non chiude la discussione.
+
+## Statistiche anonime di sviluppo
+
+Per migliorare l’app, verificarne la stabilità e seguirne la crescita nel tempo, AILA raccoglie statistiche di utilizzo interne e pseudonimizzate, salvate esclusivamente nel database Cloudflare D1 del backend di AILA (senza servizi analytics di terze parti).
+
+- **Cosa raccogliamo:** numero di account attivi (tramite un identificatore pseudonimo derivato con HMAC-SHA256, mai l’ID utente in chiaro), frequenza d’uso a scaglioni di giorni (1 giorno, 2–4 giorni, 5 o più giorni), sezioni aperte (circolari, calendario, bacheca, mappa posti, gita, forum, sondaggi, AI/ACA), conteggi aggregati di azioni utili (riassunti letti, scadenze aggiunte, proposte create, voti, commenti/messaggi — **solo il numero, mai il contenuto**), piattaforma e versione dell’app (Android, iOS, PWA), conteggi di errori (crash, sincronizzazioni e chiamate AI fallite).
+- **Cosa NON raccogliamo:** orari precisi (solo il giorno `YYYY-MM-DD`), tempo di permanenza, indirizzi IP, contenuti di messaggi/proposte/riassunti, autori delle proposte, preferenze sociali o valutazioni riservate.
+- **Scelta dell’utente:** le statistiche anonime sono attive di default accettando questa informativa, ma puoi **disattivarle o riattivarle in qualsiasi momento** da **Impostazioni → Privacy**. Se le disattivi, il server non registra più nuovi eventi per il tuo account; nei resoconti aggregati può comparire soltanto il numero totale di utenti che hanno disattivato la raccolta (mai chi sono). L’amministratore può inoltre escludere manualmente account di sviluppo o di test.
+- **Conservazione:** i riepiloghi giornalieri anonimizzati sono conservati per generare resoconti mensili e annuali utili a monitorare crescita e stabilità dell’app.
 
 ## AI e ACA opzionali
 
@@ -22,7 +33,7 @@ Ogni creazione, modifica o eliminazione nel calendario interno proposta da ACA r
 
 ## Servizi e credenziali
 
-Cloudflare ospita backend, database e allegati e può elaborare richieste con Workers AI. Firebase recapita le notifiche. Gemini può riassumere circolari pubbliche per il servizio scolastico. Le funzioni personali possono usare un motore locale realmente disponibile, il servizio incluso o un provider esterno configurato e autorizzato. La PWA non dichiara disponibili i modelli nativi Apple o Android.
+Cloudflare ospita backend, database e allegati e può elaborare richieste con Workers AI. Per Workers AI Cloudflare dichiara di non usare i contenuti di input/output delle richieste (Customer Content) per addestrare modelli di AI; tuttavia, a seguito dell’aggiornamento della Privacy Policy e dei Subscription Agreements di Cloudflare di dicembre 2026 (in vigore dal 15 gennaio 2027) e della rimozione della promessa generale di non addestramento dalla pagina «Responsible AI», Cloudflare può trattare metadati operativi, di rete e di servizio come titolare autonomo per sviluppare e migliorare i propri servizi, le difese di sicurezza e i relativi modelli (applicando misure ragionevoli di anonimizzazione o pseudonimizzazione). Informativa completa: https://www.cloudflare.com/privacypolicy/. Firebase recapita le notifiche. Gemini può riassumere circolari pubbliche per il servizio scolastico. Le funzioni personali possono usare un motore locale realmente disponibile, il servizio incluso o un provider esterno configurato e autorizzato. La PWA non dichiara disponibili i modelli nativi Apple o Android.
 
 Le API personali sono opzionali e separate dagli abbonamenti ChatGPT o Claude. Le chiavi non sono incluse nella distribuzione, condivise con la classe o registrate nei log. Android usa cifratura con chiave in Keystore, iOS Keychain, il browser l’archivio dell’origine. I task ACA non avviano un secondo provider dopo un errore. L’elaborazione locale non trasmette il contenuto a un servizio AI.
 
@@ -30,7 +41,7 @@ Le API personali sono opzionali e separate dagli abbonamenti ChatGPT o Claude. L
 
 Gli allegati **fino a 3 MiB inclusi restano 90 giorni**; quelli **oltre 3 MiB restano 7 giorni**. Le bozze forum non pubblicate vengono ripulite dopo 24 ore. Alla scadenza l’accesso remoto viene bloccato e la pulizia elimina il file, il testo estratto e la trascrizione conservati sul server, verificando la rimozione; i messaggi restano. Una trascrizione in corso non ripristina dati già eliminati. La copia server può essere eliminata prima dall’autore o da un moderatore autorizzato.
 
-Audio: massimo 10 minuti e 20 MiB. Formati, firme e limiti vengono controllati; questi controlli non costituiscono una scansione antivirus completa. Operazioni ACA e contatori tecnici hanno conservazione fino a 30 giorni. Le discussioni restano disponibili nel tempo; moderazione e segnalazioni usano registrazioni limitate.
+Audio: massimo 10 minuti e 20 MiB. Formati, firme e limiti vengono controllati; questi controlli non costituiscono una scansione antivirus completa. Operazioni ACA e contatori tecnici di quota hanno conservazione fino a 30 giorni; i riepiloghi giornalieri pseudonimizzati delle statistiche di sviluppo restano conservati per i resoconti mensili e annuali. Le discussioni restano disponibili nel tempo; moderazione e segnalazioni usano registrazioni limitate.
 
 ## Copie sul dispositivo
 

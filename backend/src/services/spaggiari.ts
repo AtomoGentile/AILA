@@ -7,6 +7,7 @@ import { forgetPdfFailures, markServerSummaryPlanned } from './summarizer';
 import type { CircularAttachment, Env } from '../types';
 import { notifyClass } from './fcm';
 import { circularBadgeForClass, isNotificationEligibleCircular } from './classAnalysis';
+import { recordServerAnalyticsError } from './analytics';
 
 interface ScrapedAttachment {
   label: string;
@@ -204,6 +205,7 @@ export async function syncSpaggiariCirculars(env: Env): Promise<AddedCircular[]>
 
     if (!res.ok) {
       console.error(`[Spaggiari] HTTP ${res.status} da ${baseUrl}`);
+      await recordServerAnalyticsError(env, 'sync');
       return [];
     }
 
@@ -212,6 +214,7 @@ export async function syncSpaggiariCirculars(env: Env): Promise<AddedCircular[]>
     console.log(`[Spaggiari] Trovate ${circulars.length} circolari nella pagina`);
   } catch (err) {
     console.error('[Spaggiari] Errore fetch:', err);
+    await recordServerAnalyticsError(env, 'sync');
     return [];
   }
 
@@ -226,6 +229,7 @@ export async function syncSpaggiariCirculars(env: Env): Promise<AddedCircular[]>
       if (await syncOneCircular(env, circ, recent.has(circ.number))) added.push(circ);
     } catch (err) {
       console.error(`[Spaggiari] Circolare ${circ.number}: errore, si passa alla prossima`, err);
+      await recordServerAnalyticsError(env, 'sync');
     }
   }
 

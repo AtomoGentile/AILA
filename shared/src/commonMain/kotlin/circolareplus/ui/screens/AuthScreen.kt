@@ -95,6 +95,7 @@ fun AuthScreen(
     var showResetDialog by remember { mutableStateOf(false) }
     var resetInitialCode by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var privacyAccepted by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
 
     val scrollState = rememberScrollState()
@@ -519,7 +520,35 @@ fun AuthScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(AppTheme.Space24))
+                    AnimatedVisibility(
+                        visible = isRegisterMode,
+                        enter = circolareplus.design.ailaExpandEnter(),
+                        exit = circolareplus.design.ailaCollapseExit()
+                    ) {
+                        Column {
+                            Spacer(modifier = Modifier.height(AppTheme.Space16))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { privacyAccepted = !privacyAccepted }
+                                    .padding(vertical = AppTheme.Space4),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                androidx.compose.material3.Checkbox(
+                                    checked = privacyAccepted,
+                                    onCheckedChange = { privacyAccepted = it }
+                                )
+                                Text(
+                                    text = "Ho letto e accetto l'Informativa sulla privacy (v${circolareplus.PrivacyPolicy.CURRENT_VERSION})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AppTheme.TextDark
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(AppTheme.Space20))
 
                     Box(
                         modifier = Modifier

@@ -874,6 +874,34 @@ fun MainAppShell(
 
     val user = currentUser!!
     val profile = currentProfile!!
+    val requiredPrivacyVersion = maxOf(
+        circolareplus.PrivacyPolicy.CURRENT_VERSION,
+        user.requiredPrivacyVersion ?: circolareplus.PrivacyPolicy.CURRENT_VERSION
+    )
+    if (user.privacyAcceptedVersion != requiredPrivacyVersion) {
+        PrivacyConsentScreen(
+            requiredVersion = requiredPrivacyVersion,
+            previousVersion = user.privacyAcceptedVersion,
+            onAccept = { version ->
+                val accepted = AppContainer.authRepository.acceptPrivacyPolicy(version)
+                currentUser = user.copy(privacyAcceptedVersion = accepted)
+                AppContainer.analytics.configureSession(
+                    isLoggedIn = true,
+                    acceptedVersion = accepted,
+                    requiredVersion = requiredPrivacyVersion,
+                    analyticsEnabled = user.analyticsEnabled
+                )
+                AppContainer.analytics.trackAppOpen()
+            },
+            onLogout = {
+                AppContainer.authRepository.logout()
+                AppContainer.analytics.configureSession(false, null, requiredPrivacyVersion, false)
+                currentUser = null
+                currentProfile = null
+            }
+        )
+        return
+    }
     val isRepresentative = user.role == UserRole.REPRESENTATIVE
     // Chi firma lo svelamento di un autore anonimo: 2 Rappresentanti + 1 Guardia di Sicurezza. La
     // Guardia resta uno studente (la sceglie il Rappresentante dalla Scheda Classe), quindi non si
@@ -1099,7 +1127,19 @@ fun MainAppShell(
 
     // Diagnostica background (iOS), aperta dalle Impostazioni.
     var isInBackgroundDebugScreen by rememberSaveable { mutableStateOf(false) }
+    // Schermata Privacy (informativa + toggle analytics anonime).
+    var isInPrivacySettingsScreen by rememberSaveable { mutableStateOf(false) }
     var debugMenuUnlocked by remember { mutableStateOf(AppContainer.settings.isDebugMenuEnabled) }
+
+    LaunchedEffect(user.id, user.privacyAcceptedVersion, user.requiredPrivacyVersion, user.analyticsEnabled) {
+        AppContainer.analytics.configureSession(
+            isLoggedIn = true,
+            acceptedVersion = user.privacyAcceptedVersion,
+            requiredVersion = requiredPrivacyVersion,
+            analyticsEnabled = user.analyticsEnabled
+        )
+        AppContainer.analytics.trackAppOpen()
+    }
     // Ricomposizione dopo il salvataggio della chiave: la schermata legge il valore da
     // LocalSettingsManager, che non è stato di Compose e da solo non farebbe ridisegnare nulla.
     var apiKeyRevision by remember { mutableStateOf(0) }
@@ -1934,6 +1974,7 @@ fun MainAppShell(
         isInSearchScreen = false
         isInAssistantScreen = false
         isInSettingsScreen = false
+        isInPrivacySettingsScreen = false
         isInBackgroundDebugScreen = false
         isInClassRosterScreen = false
         isInProfileScreen = false
@@ -3388,6 +3429,7 @@ fun MainAppShell(
     // Apre una circolare dalla lista o dalla Home: accanto alla lista se c'e' posto, sopra le tab
     // altrimenti. Da Ricerca, Notifiche e Assistente resta sempre sopra (sono schermate intere).
     val openCircularInClass: (Circular?) -> Unit = { circular ->
+        if (circular != null) AppContainer.analytics.trackAction("summary_read")
         if (twoPane) paneCircular = circular else selectedCircularForDetail = circular
     }
     // Le pagine dei pulsanti in alto (ricerca, notifiche, profilo) si compongono una volta,
@@ -5220,6 +5262,19 @@ fun MainAppShell(
                         onContextChange={acaDocumentContext=it},content=localContent,attachment=remoteContent,
                         onBack={localContent=null;remoteContent=null})
                 }
+                ShellRoute.PRIVACY -> {
+                    circolareplus.platform.PlatformBackHandler(enabled = route == shellRoute) { isInPrivacySettingsScreen = false }
+                    PrivacySettingsScreen(
+                        acceptedVersion = user.privacyAcceptedVersion,
+                        analyticsEnabled = user.analyticsEnabled,
+                        onToggleAnalytics = { enabled ->
+                            val updated = AppContainer.authRepository.setAnalyticsEnabled(enabled)
+                            currentUser = user.copy(analyticsEnabled = updated)
+                            AppContainer.analytics.setUserEnabled(updated)
+                        },
+                        onBackClick = { isInPrivacySettingsScreen = false }
+                    )
+                }
                 ShellRoute.BACKGROUND_DEBUG -> {
                     circolareplus.platform.PlatformBackHandler(enabled = route == shellRoute) { isInBackgroundDebugScreen = false }
                     BackgroundDebugScreen(
@@ -5414,6 +5469,7 @@ fun MainAppShell(
                             debugMenuUnlocked = true
                         },
                         onOpenBackgroundDebug = { isInBackgroundDebugScreen = true },
+                        onOpenPrivacySettings = { isInPrivacySettingsScreen = true },
                         onBackClick = { if (isInAiSettings) isInAiSettings = false else isInSettingsScreen = false }
                     )
                 }
@@ -8681,6 +8737,7 @@ private enum class ShellRoute(val depth: Int) {
     LOCAL_FILES(2),
     PROFILE(1),
     SETTINGS(2),
+    PRIVACY(3),
     BACKGROUND_DEBUG(3),
     CLASS_ROSTER(2),
     // Piu' profonda di SEARCH: si apre anche dalla Ricerca, e a parita' di profondita' l'apertura

@@ -60,7 +60,9 @@ class PollsRepository(private val api: ApiClient) {
      * telefono e il server non ne sapeva nulla.
      */
     suspend fun submitVotes(pollId: String): PollSubmitResponseDto =
-        api.post("/api/polls/$pollId/submit", Unit)
+        api.post<Unit, PollSubmitResponseDto>("/api/polls/$pollId/submit", Unit).also {
+            circolareplus.data.AppContainer.analytics.trackAction("vote_cast")
+        }
 
     /** Annulla il proprio invio per poter correggere le scelte (non funziona a tempo scaduto). */
     suspend fun withdrawSubmission(pollId: String) {

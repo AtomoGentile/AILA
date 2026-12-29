@@ -39,14 +39,16 @@ class CalendarRepository(private val api: ApiClient) {
         endDate: String? = null,
         repeat: String = "NONE",
         customSchedule: List<CustomEventDayDto>? = null
-    ): CreateCalendarEventResponseDto = api.post(
+    ): CreateCalendarEventResponseDto = api.post<CreateCalendarEventRequestDto, CreateCalendarEventResponseDto>(
         "/api/calendar",
         CreateCalendarEventRequestDto(
             title, eventDate, startTime, category.name, isForAll, isAiGenerated,
             visibleToUserIds = visibleToUserIds, notes = notes, circularNumber = circularNumber, force = force,
             endDate = endDate, repeat = repeat, customSchedule = customSchedule
         )
-    )
+    ).also {
+        circolareplus.data.AppContainer.analytics.trackAction("deadline_added")
+    }
 
     suspend fun deleteEvent(id: String) {
         api.delete<SuccessDto>("/api/calendar/$id")

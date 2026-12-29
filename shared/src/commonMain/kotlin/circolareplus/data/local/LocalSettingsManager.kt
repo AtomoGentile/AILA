@@ -111,6 +111,10 @@ class LocalSettingsManager(
         private const val KEY_IOS_FIRST_LAUNCH = "ios_first_launch_millis"
         /** Scritto da Swift (AilaBackground.swift): righe separate da "\n", max 100. */
         const val KEY_BG_LOG = "bg_log"
+        private const val KEY_ANALYTICS_ENABLED = "analytics_enabled"
+        private const val KEY_PRIVACY_ACCEPTED_VERSION = "privacy_accepted_version"
+        private const val KEY_PENDING_CRASH_COUNT = "analytics_pending_crash_count"
+        private const val KEY_LAST_ANALYTICS_OPEN_DAY = "analytics_last_open_day"
 
         /** Quante analisi di circolari tenere sul telefono: le piu' recenti, per numero. */
         private const val MAX_CACHED_ANALYSES = 100
@@ -497,6 +501,26 @@ class LocalSettingsManager(
     fun clearBackgroundLog() {
         settings.remove(KEY_BG_LOG)
     }
+
+    /** Raccolta statistiche anonime di sviluppo (attiva di default, disattivabile in Impostazioni -> Privacy). */
+    var analyticsEnabled: Boolean
+        get() = settings.getBoolean(KEY_ANALYTICS_ENABLED, true)
+        set(value) = settings.putBoolean(KEY_ANALYTICS_ENABLED, value)
+
+    /** Ultima versione dell'informativa sulla privacy accettata dall'utente. */
+    var privacyAcceptedVersion: String
+        get() = settings.getString(KEY_PRIVACY_ACCEPTED_VERSION, "")
+        set(value) = settings.putString(KEY_PRIVACY_ACCEPTED_VERSION, value)
+
+    /** Contatore locale dei crash non gestiti da inviare (solo il numero) al prossimo avvio. */
+    var pendingCrashCount: Int
+        get() = settings.getInt(KEY_PENDING_CRASH_COUNT, 0)
+        set(value) = settings.putInt(KEY_PENDING_CRASH_COUNT, value.coerceAtLeast(0))
+
+    /** Ultimo giorno UTC (YYYY-MM-DD) in cui e' stata inviata l'apertura giornaliera. */
+    var lastAnalyticsOpenDay: String
+        get() = settings.getString(KEY_LAST_ANALYTICS_OPEN_DAY, "")
+        set(value) = settings.putString(KEY_LAST_ANALYTICS_OPEN_DAY, value)
 
     var lastSeenProposalId: String
         get() = settings.getString(KEY_LAST_SEEN_PROPOSAL, "")

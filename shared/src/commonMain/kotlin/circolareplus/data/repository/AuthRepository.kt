@@ -102,7 +102,8 @@ class AuthRepository(
         classLabel: String,
         representativeCode: String? = null,
         classCode: String? = null,
-        lessonHours: Int? = null
+        lessonHours: Int? = null,
+        acceptedPrivacyVersion: String? = null
     ): Pair<User, StudentProfile> {
         val response: AuthResponseDto = api.post(
             "/api/auth/register",
@@ -115,7 +116,8 @@ class AuthRepository(
                 representativeCode = representativeCode?.ifBlank { null },
                 classLabel = classLabel,
                 classCode = classCode?.trim()?.ifBlank { null },
-                lessonHours = lessonHours
+                lessonHours = lessonHours,
+                acceptedPrivacyVersion = acceptedPrivacyVersion
             ),
             auth = false
         )
@@ -273,6 +275,27 @@ class AuthRepository(
         return response.notificationBoardEnabled
     }
 
+    suspend fun acceptPrivacyPolicy(version: String): String {
+        val response: circolareplus.data.remote.dto.PrivacyAcceptResponseDto = api.post(
+            "/api/users/me/privacy-accept",
+            circolareplus.data.remote.dto.PrivacyAcceptRequestDto(version)
+        )
+        val accepted = response.privacyAcceptedVersion.ifBlank { version }
+        settings.privacyAcceptedVersion = accepted
+        cachedUser()?.let { cacheUser(it.copy(privacyAcceptedVersion = accepted)) }
+        return accepted
+    }
+
+    suspend fun setAnalyticsEnabled(enabled: Boolean): Boolean {
+        val response: circolareplus.data.remote.dto.AnalyticsPreferenceResponseDto = api.put(
+            "/api/users/me/analytics",
+            circolareplus.data.remote.dto.AnalyticsPreferenceRequestDto(enabled)
+        )
+        settings.analyticsEnabled = response.analyticsEnabled
+        cachedUser()?.let { cacheUser(it.copy(analyticsEnabled = response.analyticsEnabled)) }
+        return response.analyticsEnabled
+    }
+
     /**
      * Elimina definitivamente l'account sul server, dopo aver verificato la [password].
      *
@@ -340,6 +363,8 @@ class AuthRepository(
         settings.dataOwnerId = response.user.id
         settings.authToken = response.token
         settings.currentUserId = response.user.id
+        response.user.privacyAcceptedVersion?.let { settings.privacyAcceptedVersion = it }
+        response.user.analyticsEnabled?.let { settings.analyticsEnabled = it }
         cacheUser(response.user)
         return response.user.toDomain()
     }
@@ -355,7 +380,10 @@ fun UserDto.toDomain(): Pair<User, StudentProfile> {
             UserRole.valueOf(role)
         } catch (e: Exception) {
             UserRole.STUDENT
-        }
+        },
+        privacyAcceptedVersion = privacyAcceptedVersion,
+        requiredPrivacyVersion = requiredPrivacyVersion,
+        analyticsEnabled = analyticsEnabled ?: true
     )
     val profile = StudentProfile(
         userId = id,

@@ -31,8 +31,23 @@ data class UserDto(
     val heightCm: Int? = null,
     val priorityPass: Boolean? = null,
     val notificationBoardEnabled: Boolean? = null,
-    val createdAt: String? = null
+    val createdAt: String? = null,
+    val privacyAcceptedVersion: String? = null,
+    val requiredPrivacyVersion: String? = null,
+    val analyticsEnabled: Boolean? = null
 )
+
+@Serializable
+data class PrivacyAcceptRequestDto(val version: String)
+
+@Serializable
+data class PrivacyAcceptResponseDto(val success: Boolean = false, val privacyAcceptedVersion: String = "")
+
+@Serializable
+data class AnalyticsPreferenceRequestDto(val enabled: Boolean)
+
+@Serializable
+data class AnalyticsPreferenceResponseDto(val success: Boolean = false, val analyticsEnabled: Boolean = true)
 
 @Serializable
 data class AuthResponseDto(
