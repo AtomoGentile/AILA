@@ -4756,93 +4756,118 @@ fun MainAppShell(
                                 }
                                 }
                             }
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = showPollHistory,
-                                modifier = Modifier.fillMaxSize(),
-                                enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec())
-                                    else androidx.compose.animation.slideInVertically(ailaMoveSpec(AilaDuration.Standard)) { it } + fadeIn(ailaFadeSpec(AilaDuration.Quick)),
-                                exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
-                                    else androidx.compose.animation.slideOutVertically(ailaMoveSpec(AilaDuration.Quick)) { it } + fadeOut(ailaFadeSpec(AilaDuration.Quick))
-                            ) {
-                                androidx.compose.runtime.CompositionLocalProvider(
-                                    circolareplus.design.LocalBottomBarPadding provides 0.dp
+                            if (showPollHistory) {
+                                val historyTransition = remember {
+                                    androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true }
+                                }
+                                val closePollHistory: () -> Unit = { historyTransition.targetState = false }
+                                LaunchedEffect(historyTransition.isIdle, historyTransition.currentState, historyTransition.targetState) {
+                                    if (historyTransition.isIdle && !historyTransition.currentState && !historyTransition.targetState) {
+                                        showPollHistory = false
+                                    }
+                                }
+                                androidx.compose.ui.window.Dialog(
+                                    onDismissRequest = closePollHistory,
+                                    properties = androidx.compose.ui.window.DialogProperties(
+                                        dismissOnClickOutside = false,
+                                        usePlatformDefaultWidth = false
+                                    )
                                 ) {
-                                    val glass = AppTheme.isGlass
-                                    Surface(
-                                        color = if (glass) AppTheme.GlassBase else AppTheme.FullScreenDialogSurface,
-                                        modifier = Modifier.fillMaxSize().semantics { paneTitle = "Storico sondaggi" }
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.fillMaxSize()
-                                                .then(if (glass) Modifier.ailaGlassBackdrop() else Modifier)
+                                    Box(Modifier.fillMaxSize()) {
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visibleState = historyTransition,
+                                            modifier = Modifier.fillMaxSize(),
+                                            enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec())
+                                                else androidx.compose.animation.slideInVertically(ailaMoveSpec(AilaDuration.Standard)) { it } + fadeIn(ailaFadeSpec(AilaDuration.Quick)),
+                                            exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                                else androidx.compose.animation.slideOutVertically(ailaMoveSpec(AilaDuration.Quick)) { it } + fadeOut(ailaFadeSpec(AilaDuration.Quick))
                                         ) {
-                                            circolareplus.ui.screens.PollNavigation(
-                                                section = pollsSection,
-                                                showingHistory = true,
-                                                onSectionChange = { pollsSection = it },
-                                                onHistoryChange = { showPollHistory = it },
-                                                onCreate = onCreatePoll
-                                            )
-                                            androidx.compose.animation.AnimatedContent(
-                                                targetState = pollsSection,
-                                                transitionSpec = {
-                                                    if (AppTheme.reduceMotion) {
-                                                        fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
-                                                    } else {
-                                                        val dir = if (targetState > initialState) 1 else -1
-                                                        (fadeIn(ailaFadeSpec(AilaDuration.Quick)) +
-                                                            slideInHorizontally(ailaMoveSpec(AilaDuration.Quick)) { dir * it / 16 }) togetherWith
-                                                            (fadeOut(ailaFadeSpec(AilaDuration.Quick)) +
-                                                                slideOutHorizontally(ailaMoveSpec(AilaDuration.Quick)) { -dir * it / 16 })
-                                                    }
-                                                },
-                                                label = "pollHistorySection",
-                                                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
-                                            ) { section ->
-                                                if (section == 1) {
-                                                    renderRankingPolls(true)
-                                                } else {
-                                                    PollHistoryScreen(
-                                                        loadAssignmentPreview = { pollId, basis -> AppContainer.pollsRepository.previewAssignments(pollId, basis) },
-                                                        publishRevision = { pollId, data ->
-                                                            AppContainer.pollsRepository.publishRevision(pollId, data.basis, requireNotNull(data.revisionToken))
-                                                            expandedResultsPollId = null
-                                                            pollsRefreshTrigger++
-                                                            reloadCalendar()
-                                                        },
-                                                        restoreRevision = { pollId, data ->
-                                                            AppContainer.pollsRepository.restoreRevision(pollId, requireNotNull(data.activeRevisionId), requireNotNull(data.revisionToken))
-                                                            expandedResultsPollId = null
-                                                            pollsRefreshTrigger++
-                                                            reloadCalendar()
-                                                        },
-                                                        polls = allPolls,
-                                                        canManage = isRepresentative,
-                                                        expandedPollId = expandedResultsPollId,
-                                                        isLoadingResults = isLoadingPollResults,
-                                                        resultsError = pollResultsError,
-                                                        assignments = pollAssignments,
-                                                        onToggleResults = { pollId ->
-                                                            expandedResultsPollId = if (expandedResultsPollId == pollId) null else pollId
-                                                        },
-                                                        onDelete = { pollId ->
-                                                            coroutineScope.launch {
-                                                                try {
-                                                                    AppContainer.pollsRepository.deletePoll(pollId)
-                                                                    if (expandedResultsPollId == pollId) expandedResultsPollId = null
-                                                                    pollsRefreshTrigger++
-                                                                } catch (e: Exception) {
-                                                                    pollResultsError = "Impossibile eliminare: ${e.message}"
+                                            androidx.compose.runtime.CompositionLocalProvider(
+                                                circolareplus.design.LocalBottomBarPadding provides 0.dp,
+                                                circolareplus.design.LocalGlassPageMotion provides null
+                                            ) {
+                                                val glass = AppTheme.isGlass
+                                                Surface(
+                                                    color = if (glass) AppTheme.GlassBase else AppTheme.FullScreenDialogSurface,
+                                                    modifier = Modifier.fillMaxSize().semantics { paneTitle = "Storico sondaggi" }
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.fillMaxSize()
+                                                            .then(if (glass) Modifier.ailaGlassBackdrop() else Modifier)
+                                                            .appSafeDrawingPadding()
+                                                    ) {
+                                                        circolareplus.ui.screens.PollNavigation(
+                                                            section = pollsSection,
+                                                            showingHistory = true,
+                                                            onSectionChange = { pollsSection = it },
+                                                            onHistoryChange = { open ->
+                                                                if (open) showPollHistory = true else closePollHistory()
+                                                            },
+                                                            onCreate = onCreatePoll
+                                                        )
+                                                        androidx.compose.animation.AnimatedContent(
+                                                            targetState = pollsSection,
+                                                            transitionSpec = {
+                                                                if (AppTheme.reduceMotion) {
+                                                                    fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                                                } else {
+                                                                    val dir = if (targetState > initialState) 1 else -1
+                                                                    (fadeIn(ailaFadeSpec(AilaDuration.Quick)) +
+                                                                        slideInHorizontally(ailaMoveSpec(AilaDuration.Quick)) { dir * it / 16 }) togetherWith
+                                                                        (fadeOut(ailaFadeSpec(AilaDuration.Quick)) +
+                                                                            slideOutHorizontally(ailaMoveSpec(AilaDuration.Quick)) { -dir * it / 16 })
                                                                 }
+                                                            },
+                                                            label = "pollHistorySection",
+                                                            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                                                        ) { section ->
+                                                            if (section == 1) {
+                                                                renderRankingPolls(true)
+                                                            } else {
+                                                                PollHistoryScreen(
+                                                                    loadAssignmentPreview = { pollId, basis -> AppContainer.pollsRepository.previewAssignments(pollId, basis) },
+                                                                    publishRevision = { pollId, data ->
+                                                                        AppContainer.pollsRepository.publishRevision(pollId, data.basis, requireNotNull(data.revisionToken))
+                                                                        expandedResultsPollId = null
+                                                                        pollsRefreshTrigger++
+                                                                        reloadCalendar()
+                                                                    },
+                                                                    restoreRevision = { pollId, data ->
+                                                                        AppContainer.pollsRepository.restoreRevision(pollId, requireNotNull(data.activeRevisionId), requireNotNull(data.revisionToken))
+                                                                        expandedResultsPollId = null
+                                                                        pollsRefreshTrigger++
+                                                                        reloadCalendar()
+                                                                    },
+                                                                    polls = allPolls,
+                                                                    canManage = isRepresentative,
+                                                                    expandedPollId = expandedResultsPollId,
+                                                                    isLoadingResults = isLoadingPollResults,
+                                                                    resultsError = pollResultsError,
+                                                                    assignments = pollAssignments,
+                                                                    onToggleResults = { pollId ->
+                                                                        expandedResultsPollId = if (expandedResultsPollId == pollId) null else pollId
+                                                                    },
+                                                                    onDelete = { pollId ->
+                                                                        coroutineScope.launch {
+                                                                            try {
+                                                                                AppContainer.pollsRepository.deletePoll(pollId)
+                                                                                if (expandedResultsPollId == pollId) expandedResultsPollId = null
+                                                                                pollsRefreshTrigger++
+                                                                            } catch (e: Exception) {
+                                                                                pollResultsError = "Impossibile eliminare: ${e.message}"
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                    loadCalendarSync = { pollId -> AppContainer.pollsRepository.previewCalendarSync(pollId) },
+                                                                    syncCalendar = { pollId, data, selectedIds ->
+                                                                        AppContainer.pollsRepository.syncCalendar(pollId, data.syncToken, selectedIds)
+                                                                        reloadCalendar()
+                                                                    },
+                                                                    exportPdf = { pollId -> AppContainer.pollsRepository.exportAssignmentsPdf(pollId) }
+                                                                )
                                                             }
-                                                        },
-                                                        loadCalendarSync = { pollId -> AppContainer.pollsRepository.previewCalendarSync(pollId) },
-                                                        syncCalendar = { pollId, data, selectedIds ->
-                                                            AppContainer.pollsRepository.syncCalendar(pollId, data.syncToken, selectedIds)
-                                                            reloadCalendar()
-                                                        },
-                                                        exportPdf = { pollId -> AppContainer.pollsRepository.exportAssignmentsPdf(pollId) }
-                                                    )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
