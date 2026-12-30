@@ -136,8 +136,10 @@ internal fun SubjectColorSettingsSection(
 
 @Composable
 private fun ColorSwatch(key: String, colors: List<androidx.compose.ui.graphics.Color>) {
-    val swatchColors = if (colors.size == 1) listOf(colors.first(), colors.first()) else colors
-    val brush = if (key == "rainbow") Brush.horizontalGradient(swatchColors) else Brush.linearGradient(swatchColors)
+    val brush = remember(key, colors) {
+        val swatchColors = if (colors.size == 1) listOf(colors.first(), colors.first()) else colors
+        if (key == "rainbow") Brush.horizontalGradient(swatchColors) else Brush.linearGradient(swatchColors)
+    }
     Box(
         Modifier.size(22.dp).clip(CircleShape)
             .background(brush)

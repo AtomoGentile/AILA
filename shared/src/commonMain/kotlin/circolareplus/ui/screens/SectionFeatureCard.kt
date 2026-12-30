@@ -19,14 +19,18 @@ import circolareplus.design.ailaGlassSurface
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 
+private val SECTION_CARD_SHAPE = RoundedCornerShape(28.dp)
+private val SECTION_ICON_SHAPE = RoundedCornerShape(16.dp)
+private val SECTION_EMPTY_ICON_SHAPE = RoundedCornerShape(22.dp)
+
 /** Shared section language: an introduction, one clear action and the page's own controls. */
 @Composable
 internal fun SectionFeatureCard(title:String, description:String, modifier:Modifier=Modifier, badge:String?=null,
     icon:@Composable ()->Unit, actions:(@Composable RowScope.()->Unit)?=null) {
     val tint=MaterialTheme.colorScheme.tertiary
-    Column(modifier.fillMaxWidth().glassPageMotion().communitySurface(RoundedCornerShape(28.dp),tint).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+    Column(modifier.fillMaxWidth().glassPageMotion().communitySurface(SECTION_CARD_SHAPE,tint).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(44.dp).background(tint.copy(alpha=.16f),RoundedCornerShape(16.dp)),contentAlignment=Alignment.Center){icon()}
+            Box(Modifier.size(44.dp).background(tint.copy(alpha=.16f),SECTION_ICON_SHAPE),contentAlignment=Alignment.Center){icon()}
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                 badge?.let{Text(it,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary)}
                 Text(title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,color=AppTheme.TextDark)
@@ -43,8 +47,8 @@ internal fun SectionEmptyCard(title:String, description:String, modifier:Modifie
         AilaEmptyState(title,description,modifier,icon=icon)
         return
     }
-    Column(modifier.fillMaxWidth().glassPageMotion().communitySurface(RoundedCornerShape(28.dp)).padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(60.dp).background(MaterialTheme.colorScheme.secondaryContainer,RoundedCornerShape(22.dp)),contentAlignment=Alignment.Center){icon()}
+    Column(modifier.fillMaxWidth().glassPageMotion().communitySurface(SECTION_CARD_SHAPE).padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(60.dp).background(MaterialTheme.colorScheme.secondaryContainer,SECTION_EMPTY_ICON_SHAPE),contentAlignment=Alignment.Center){icon()}
         Text(title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold,color=AppTheme.TextDark,textAlign=TextAlign.Center)
         Text(description,style=MaterialTheme.typography.bodyMedium,color=AppTheme.TextMuted,textAlign=TextAlign.Center)
     }

@@ -445,10 +445,16 @@ fun GitaScreen(
     }
 
     addStep?.let { step ->
+        val linkedNumbers = remember(feed?.circulars) {
+            feed?.circulars?.mapTo(mutableSetOf()) { it.number }.orEmpty()
+        }
+        val availableCirculars = remember(pickerCirculars, linkedNumbers) {
+            pickerCirculars.filter { it.number !in linkedNumbers }
+        }
         GitaAddSheet(
             step = step,
             onStep = { addStep = it },
-            circulars = pickerCirculars.filter { candidate -> feed?.circulars?.none { it.number == candidate.number } != false },
+            circulars = availableCirculars,
             circularsLoading = pickerLoading,
             circularsError = pickerError,
             onLoadMoreCirculars = { loadPickerCirculars() },

@@ -1,6 +1,5 @@
 package circolareplus.ui.screens
 
-import circolareplus.design.glassPageMotion
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -14,7 +13,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -23,13 +21,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import circolareplus.algorithms.DeskAssignment
 import circolareplus.design.AppTheme
 import circolareplus.design.ailaGlassSurface
 import circolareplus.design.ailaDeskLabel
 import circolareplus.design.ailaDeskBadge
 import circolareplus.domain.model.User
+
+private val DeskShapeDefault = RoundedCornerShape(16.dp)
+private val DeskShapeFocused = RoundedCornerShape(26.dp)
+private val DeskBadgeShape = RoundedCornerShape(50)
 
 /**
  * Un banco della mappa, in sola lettura: usato dalla mappa pubblicata e dall'anteprima delle
@@ -49,68 +50,103 @@ fun SeatMapDeskCard(
     showThirdSeat: Boolean,
     modifier: Modifier = Modifier,
     focusedStudentId: String? = null,
-    showSeatNumbers: Boolean = true
+    showSeatNumbers: Boolean = true,
+    canFocus: Boolean = focusedStudentId != null,
+    isFocusedDesk: Boolean = focusedStudentId != null && (
+        desk.studentAId == focusedStudentId ||
+            desk.studentBId == focusedStudentId ||
+            (showThirdSeat && desk.studentCId == focusedStudentId)
+        ),
+    focusedSeatIndex: Int = when {
+        focusedStudentId == null -> -1
+        desk.studentAId == focusedStudentId -> 0
+        desk.studentBId == focusedStudentId -> 1
+        showThirdSeat && desk.studentCId == focusedStudentId -> 2
+        else -> -1
+    }
 ) {
-    if(AppTheme.isNothing) {
-        NothingDeskCard(desk,studentsMap,showThirdSeat,focusedStudentId,showSeatNumbers,modifier)
+    if (AppTheme.isNothing) {
+        val effectiveFocusedId = focusedStudentId ?: when (focusedSeatIndex) {
+            0 -> desk.studentAId
+            1 -> desk.studentBId
+            2 -> if (showThirdSeat) desk.studentCId else null
+            else -> null
+        }
+        NothingDeskCard(desk, studentsMap, showThirdSeat, effectiveFocusedId, showSeatNumbers, modifier)
         return
     }
-    val seatIds = if (showThirdSeat) {
-        listOf(desk.studentAId, desk.studentBId, desk.studentCId)
-    } else {
-        listOf(desk.studentAId, desk.studentBId)
-    }
-    val isFocusedDesk = focusedStudentId != null && seatIds.any { it == focusedStudentId }
     val glass = AppTheme.isGlass
-    // Material Expressive: angoli ampi, e il banco evidenziato li allarga ancora con una molla
-    // (le forme che cambiano di M3E). Glass: angoli fissi.
-    val cornerDp by androidx.compose.animation.core.animateDpAsState(
-        targetValue = when {
-            glass -> AppTheme.SmallElementRadius + 2.dp
-            isFocusedDesk -> 26.dp
-            else -> 16.dp
-        },
-        animationSpec = circolareplus.design.ailaBouncySpring(),
-        label = "deskCorner"
-    )
-    val shape = RoundedCornerShape(cornerDp)
+    val animateFocus = canFocus && !AppTheme.liteEffects && !AppTheme.reduceMotion
+
+    // Forme statiche: evita di riallocare RoundedCornerShape a ogni fotogramma durante l'evidenziazione.
+    val shape = when {
+        glass -> if (AppTheme.SmallElementRadius == 14.dp) DeskShapeDefault else RoundedCornerShape(AppTheme.SmallElementRadius + 2.dp)
+        isFocusedDesk -> DeskShapeFocused
+        else -> DeskShapeDefault
+    }
 
     // Il banco evidenziato cambia colore in dissolvenza e fa un piccolo "salto" di scala: prima
     // passava al giallo di colpo e, in una griglia piena, era facile non accorgersene.
-    // Material: superfici tonali piene ("surface container"), il banco evidenziato e' il
-    // "tertiary container" ambra. Niente bordi: in M3 le card piene non ne hanno.
-    val containerColor by animateColorAsState(
-        when {
-            glass -> if (isFocusedDesk) AppTheme.TintAmber else AppTheme.SurfaceWhite
-            isFocusedDesk -> AppTheme.DeskFocused
-            else -> AppTheme.DeskFloor
-        },
-        circolareplus.design.ailaColorSpec(), label = "deskBg"
-    )
-    val borderColor by animateColorAsState(
-        if (isFocusedDesk) AppTheme.TintAmberInk else AppTheme.FieldOutline, circolareplus.design.ailaColorSpec(), label = "deskBorder"
-    )
-    val focusScale = animateFloatAsState(
-        targetValue = if (isFocusedDesk) 1.06f else 1f,
-        animationSpec = circolareplus.design.ailaBouncySpring(),
-        label = "deskScale"
-    )
+    // Le animazioni girano solo per il tema attivo e quando il banco può davvero essere evidenziato.
+    val targetContainerColor = when {
+        glass -> Color.Transparent
+        isFocusedDesk -> AppTheme.DeskFocused
+        else -> AppTheme.DeskFloor
+    }
+    val containerColor = if (!glass && animateFocus) {
+        animateColorAsState(
+            targetValue = targetContainerColor,
+            animationSpec = circolareplus.design.ailaColorSpec(),
+            label = "deskBg"
+        ).value
+    } else targetContainerColor
 
-    // Liquid Glass: il banco e' un riquadro di vetro (velo traslucido, riflesso, filo di luce);
-    // quello evidenziato diventa vetro ambra con il bordo pieno.
-    val glassTint by animateColorAsState(
-        if (isFocusedDesk) AppTheme.TintAmber.copy(alpha = 0.6f) else Color.Transparent, circolareplus.design.ailaColorSpec(), label = "deskGlassTint"
-    )
+    val targetBorderColor = if (isFocusedDesk) AppTheme.TintAmberInk else AppTheme.FieldOutline
+    val borderColor = if (glass && animateFocus) {
+        animateColorAsState(
+            targetValue = targetBorderColor,
+            animationSpec = circolareplus.design.ailaColorSpec(),
+            label = "deskBorder"
+        ).value
+    } else targetBorderColor
+
+    val targetGlassTint = if (isFocusedDesk) AppTheme.TintAmber.copy(alpha = 0.6f) else Color.Transparent
+    val glassTint = if (glass && animateFocus) {
+        animateColorAsState(
+            targetValue = targetGlassTint,
+            animationSpec = circolareplus.design.ailaColorSpec(),
+            label = "deskGlassTint"
+        ).value
+    } else targetGlassTint
+
+    val targetScale = if (isFocusedDesk) 1.06f else 1f
+    val focusScaleState = if (animateFocus) {
+        animateFloatAsState(
+            targetValue = targetScale,
+            animationSpec = circolareplus.design.ailaBouncySpring(),
+            label = "deskScale"
+        )
+    } else null
+
+    val scaleModifier = when {
+        focusScaleState != null -> Modifier.graphicsLayer {
+            val s = focusScaleState.value
+            scaleX = s
+            scaleY = s
+        }
+        isFocusedDesk -> Modifier.graphicsLayer {
+            scaleX = targetScale
+            scaleY = targetScale
+        }
+        else -> Modifier
+    }
+
     Card(
         shape = shape,
-        colors = CardDefaults.cardColors(containerColor = if (glass) Color.Transparent else containerColor),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
         elevation = CardDefaults.cardElevation(defaultElevation = AppTheme.CardElevation),
         modifier = modifier
-            .glassPageMotion()
-            .graphicsLayer {
-                scaleX = focusScale.value
-                scaleY = focusScale.value
-            }
+            .then(scaleModifier)
             .then(
                 if (glass) Modifier
                     .ailaGlassSurface(shape, tint = glassTint)
@@ -137,14 +173,20 @@ fun SeatMapDeskCard(
                         style = MaterialTheme.typography.ailaDeskBadge,
                         color = AppTheme.TintBlueInk,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
+                            .clip(DeskBadgeShape)
                             .background(AppTheme.TintBlue)
                             .padding(horizontal = 6.dp, vertical = 1.dp)
                     )
                 }
             }
 
-            seatIds.forEachIndexed { index, studentId ->
+            val seatCount = if (showThirdSeat) 3 else 2
+            for (index in 0 until seatCount) {
+                val studentId = when (index) {
+                    0 -> desk.studentAId
+                    1 -> desk.studentBId
+                    else -> desk.studentCId
+                }
                 if (index > 0) {
                     // Material: spazio invece delle righe divisorie.
                     if (glass) HorizontalDivider(
@@ -152,11 +194,12 @@ fun SeatMapDeskCard(
                         color = AppTheme.Hairline
                     ) else Spacer(modifier = Modifier.height(5.dp))
                 }
+                val student = studentId?.let { studentsMap[it] }
                 SeatRow(
                     number = index + 1,
-                    name = studentId?.let { studentsMap[it]?.firstName },
-                    surname = studentId?.let { studentsMap[it]?.lastName },
-                    isFocused = studentId != null && studentId == focusedStudentId,
+                    name = student?.firstName,
+                    surname = student?.lastName,
+                    isFocused = index == focusedSeatIndex,
                     showNumber = showSeatNumbers
                 )
             }

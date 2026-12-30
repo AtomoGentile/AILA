@@ -80,8 +80,11 @@ internal fun PollAssignmentPreviewDialog(
                 Text(if (data.bonusPolicy == "RECONCILE") "I bonus saranno riconciliati usando la fotografia iniziale, senza ripetere gli accrediti."
                     else "I saldi dei bonus attuali resteranno invariati: i dati storici disponibili non consentono una riconciliazione certa per questa modalità.")
                 if (!restoring) Text("Gli scambi ancora in attesa saranno annullati. La versione precedente resterà disponibile per il ripristino.")
+                val changedRows = remember(data, restoring) {
+                    (if (restoring) data.restoreAssignments else data.assignments).filter { it.changed }
+                }
                 Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
-                    (if (restoring) data.restoreAssignments else data.assignments).filter { it.changed }.forEach { row ->
+                    changedRows.forEach { row ->
                         Text("${row.studentName}: ${formatDayMonth(row.beforeDate)} → ${formatDayMonth(row.afterDate)}")
                     }
                 }
@@ -127,9 +130,9 @@ internal fun PollAssignmentPreviewDialog(
             AnimatedVisibility(
                 visibleState = transition,
                 modifier = Modifier.fillMaxSize(),
-                enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec())
+                enter = if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeIn(ailaFadeSpec(AilaDuration.Quick))
                     else slideInVertically(ailaMoveSpec(AilaDuration.Standard)) { it } + fadeIn(ailaFadeSpec(AilaDuration.Quick)),
-                exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                exit = if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeOut(ailaFadeSpec(AilaDuration.Quick))
                     else slideOutVertically(ailaMoveSpec(AilaDuration.Quick)) { it } + fadeOut(ailaFadeSpec(AilaDuration.Quick))
             ) {
                 Surface(
@@ -149,7 +152,7 @@ internal fun PollAssignmentPreviewDialog(
                         AnimatedContent(
                             targetState = viewState,
                             transitionSpec = {
-                                if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
                                 else (fadeIn(ailaFadeSpec(AilaDuration.Quick)) + slideInVertically(ailaMoveSpec(AilaDuration.Quick)) { it / 24 }) togetherWith
                                     fadeOut(ailaFadeSpec(AilaDuration.Quick))
                             },
@@ -171,10 +174,14 @@ internal fun PollAssignmentPreviewDialog(
                                 }
                                 is PollPreviewViewState.Ready -> {
                                     val generation = state.generation
-                                    val data = (listOf(generation) + generation.comparisons).firstOrNull { it.basis == basis } ?: generation
-                                    val shown = data.assignments.filter { !onlyChanges || it.changed }
+                                    val data = remember(generation, basis) {
+                                        (listOf(generation) + generation.comparisons).firstOrNull { it.basis == basis } ?: generation
+                                    }
+                                    val shown = remember(data, onlyChanges) {
+                                        if (onlyChanges) data.assignments.filter { it.changed } else data.assignments
+                                    }
                                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(AppTheme.Space16), verticalArrangement = Arrangement.spacedBy(AppTheme.Space12)) {
-                                        item(key = "preview-basis") {
+                                        item(key = "preview-basis", contentType = "basis") {
                                             AilaCard(modifier = Modifier.animateItem()) {
                                                 Column(Modifier.padding(AppTheme.Space16), verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
                                                     Text("Confronto prima della pubblicazione", color = AppTheme.TintBlueInk, fontWeight = FontWeight.SemiBold)
@@ -200,7 +207,7 @@ internal fun PollAssignmentPreviewDialog(
                                                 }
                                             }
                                         }
-                                        item(key = "preview-summary") {
+                                        item(key = "preview-summary", contentType = "summary") {
                                             AilaCard(modifier = Modifier.animateItem()) {
                                                 Column(Modifier.padding(AppTheme.Space16), verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
                                                     Text("Attuale → anteprima", style = MaterialTheme.typography.titleSmall, color = AppTheme.TextDark)
@@ -216,7 +223,7 @@ internal fun PollAssignmentPreviewDialog(
                                                 }
                                             }
                                         }
-                                        item(key = "preview-actions") {
+                                        item(key = "preview-actions", contentType = "actions") {
                                             Column(Modifier.animateItem(), verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
                                                 actionMessage?.let { Text(it, color = AppTheme.TintGreenInk) }
                                                 actionError?.let { Text(it, color = AppTheme.TintRedInk) }
@@ -236,17 +243,17 @@ internal fun PollAssignmentPreviewDialog(
                                                 }
                                             }
                                         }
-                                        item(key = "preview-filter") {
+                                        item(key = "preview-filter", contentType = "filter") {
                                             Row(Modifier.fillMaxWidth().animateItem(), verticalAlignment = Alignment.CenterVertically) {
                                                 Text(if (onlyChanges) "Date che cambierebbero" else "Tutti gli studenti", modifier = Modifier.weight(1f), color = AppTheme.TextDark)
                                                 circolareplus.design.AilaTextButton(onClick = { onlyChanges = !onlyChanges }) { Text(if (onlyChanges) "Mostra tutti" else "Solo cambiamenti") }
                                             }
                                         }
-                                        if (shown.isEmpty()) item(key = "preview-empty") {
+                                        if (shown.isEmpty()) item(key = "preview-empty", contentType = "empty") {
                                             Text("Nessuna data cambierebbe con questa simulazione.", color = AppTheme.TextMuted, modifier = Modifier.animateItem())
                                         }
-                                        itemsIndexed(shown, key = { _, it -> it.studentId }) { index, assignment ->
-                                            Box(Modifier.animateItem().ailaAppear(index)) {
+                                        itemsIndexed(shown, key = { _, it -> it.studentId }, contentType = { _, _ -> "student" }) { _, assignment ->
+                                            Box(Modifier.animateItem()) {
                                                 PreviewStudent(assignment)
                                             }
                                         }

@@ -1,5 +1,7 @@
 package circolareplus.domain.model
 
+import androidx.compose.runtime.Immutable
+
 /** Categorie dei documenti della gita; i link non ne hanno una (vedi [GitaItem.kind]). */
 enum class GitaCategory(val id: String, val label: String) {
     PROGRAMMA("PROGRAMMA", "Programma"),
@@ -15,6 +17,7 @@ enum class GitaCategory(val id: String, val label: String) {
 }
 
 /** Un documento o un link della gita, con la versione corrente. */
+@Immutable
 data class GitaItem(
     val id: String,
     val isLink: Boolean,
@@ -25,6 +28,7 @@ data class GitaItem(
 )
 
 /** Una versione: i documenti hanno [hasFile], i link hanno [url]. [uploadedAt] è la data da mostrare. */
+@Immutable
 data class GitaVersion(
     val id: String,
     val versionNo: Int,
@@ -35,6 +39,7 @@ data class GitaVersion(
     val note: String?
 )
 
+@Immutable
 data class GitaReport(
     val id: String,
     val itemId: String,
@@ -46,6 +51,7 @@ data class GitaReport(
 )
 
 /** Tutto quello che la schermata Gita mostra. [canEdit] vale solo per il Rappresentante. */
+@Immutable
 data class GitaFeed(
     val items: List<GitaItem>,
     val reports: List<GitaReport>,
@@ -57,9 +63,11 @@ data class GitaFeed(
 )
 
 /** Circolare che riguarda la gita di questa classe. [pinned]: aggiunta a mano dal Rappresentante. */
+@Immutable
 data class GitaCircular(val number: Int, val title: String, val publishDate: String, val pinned: Boolean)
 
 /** Documento della gita come lo legge l'assistente: testo già estratto dal PDF. */
+@Immutable
 data class GitaSourceDoc(
     val itemId: String,
     val title: String,
@@ -70,9 +78,11 @@ data class GitaSourceDoc(
     val text: String
 )
 
+@Immutable
 @kotlinx.serialization.Serializable
 data class GitaTrip(val id: String, val name: String)
 
+@Immutable
 @kotlinx.serialization.Serializable
 data class GitaUpdate(val id: String, val title: String, val body: String,
     val authorName: String = "", val createdAt: String = "")

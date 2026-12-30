@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
@@ -16,8 +17,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -37,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import circolareplus.design.AilaIconButton
 import circolareplus.design.AilaAssistantBadge
 import circolareplus.design.AilaCard
-import circolareplus.design.AilaDot
 import circolareplus.design.AilaEmptyState
 import circolareplus.design.AilaIconTile
 import circolareplus.design.AilaScreenHeader
@@ -58,6 +63,9 @@ import circolareplus.util.nextMonth
 import circolareplus.util.parseIsoDate
 import circolareplus.util.previousMonth
 import circolareplus.util.today
+
+private val CATEGORY_FILTER_OPTIONS = listOf<CalendarEventCategory?>(null) + CalendarEventCategory.entries
+private val DotYellowSelectedBorder = Color(0xFF8A7900)
 
 /**
  * Calendario di classe con la griglia del mese vera, come nel mockup.
@@ -89,9 +97,23 @@ fun CalendarScreen(
     val morph = rememberSaveable(saver = CalendarMorphState.saver) { CalendarMorphState() }
     val morphScope = rememberCoroutineScope()
     // Reduced motion keeps direct gesture feedback on the handle but avoids spatial morphing.
-    val progress = if (AppTheme.reduceMotion) { if (morph.timetable) 1f else 0f } else morph.progress
-    circolareplus.platform.PlatformBackHandler(enabled = morph.progress > 0f || morph.timetable) {
-        morph.settle(morphScope, false, AppTheme.reduceMotion)
+    val reduceMotion by rememberUpdatedState(AppTheme.reduceMotion)
+    val liteEffects = AppTheme.liteEffects
+    val progressProvider: () -> Float = remember(morph) {
+        { if (reduceMotion) { if (morph.timetable) 1f else 0f } else morph.progress }
+    }
+    val calendarInverseProgress: () -> Float = remember(progressProvider) {
+        { 1f - progressProvider() }
+    }
+    val weekdayFadeProvider: () -> Float = remember(progressProvider) {
+        { 1f - ((progressProvider() - 0.2f) / 0.8f).coerceIn(0f, 1f) }
+    }
+    val backEnabled by remember(morph) { derivedStateOf { morph.progress > 0f || morph.timetable } }
+    val isMorphStarted by remember(progressProvider) { derivedStateOf { progressProvider() > 0f } }
+    val isTimetableMode by remember(progressProvider) { derivedStateOf { progressProvider() >= 1f } }
+    val isTimetableCollapsed by remember(progressProvider) { derivedStateOf { progressProvider() <= 0f } }
+    circolareplus.platform.PlatformBackHandler(enabled = backEnabled) {
+        morph.settle(morphScope, false, reduceMotion)
     }
 
     var visibleYear by rememberSaveable { mutableStateOf(todayDate.year) }
@@ -135,21 +157,26 @@ fun CalendarScreen(
         visibleYear = focus.year
         visibleMonth = focus.month
         selectedDay = focus.day
-        morph.settle(morphScope, false, AppTheme.reduceMotion)
+        morph.settle(morphScope, false, reduceMotion)
         onFocusConsumed()
     }
-    val selectedDateIso = remember(visibleYear, visibleMonth, selectedDay) {
-        CivilDate(visibleYear, visibleMonth, selectedDay).toIso()
+    val selectedDate = remember(visibleYear, visibleMonth, selectedDay) {
+        CivilDate(visibleYear, visibleMonth, selectedDay)
     }
+    val selectedDateIso = remember(selectedDate) { selectedDate.toIso() }
     // Nei giorni gia' passati non si creano eventi: niente "+ Aggiungi" (le date sono "AAAA-MM-GG",
     // quindi il confronto fra stringhe e' quello fra date).
     val isPastDay = selectedDateIso < todayDate.toIso()
 
-    val selectedDate = CivilDate(visibleYear, visibleMonth, selectedDay)
-    val changeDate: (CivilDate) -> Unit = { date ->
-        visibleYear = date.year
-        visibleMonth = date.month
-        selectedDay = date.day
+    val changeDate: (CivilDate) -> Unit = remember {
+        { date ->
+            visibleYear = date.year
+            visibleMonth = date.month
+            selectedDay = date.day
+        }
+    }
+    val onSelectDay: (Int) -> Unit = remember(morph) {
+        { day -> if (morph.progress == 0f) selectedDay = day }
     }
     Box(Modifier.fillMaxSize()) {
     Column(
@@ -170,13 +197,15 @@ fun CalendarScreen(
 
         val monthSection: @Composable () -> Unit = {
             // Same surface throughout: it opens into the page as its corner and tint recede.
-            CalendarMorphSurface(progress) {
+            CalendarMorphSurface(progressProvider) {
                 Column(modifier = Modifier.padding(AppTheme.Space12)) {
                     MonthNavigator(
                         year = visibleYear,
                         month = visibleMonth,
                         date = selectedDate,
-                        progress = progress,
+                        progressProvider = progressProvider,
+                        isMorphStarted = isMorphStarted,
+                        isTimetableMode = isTimetableMode,
                         onToday = { changeDate(today()) },
                         onPrevious = {
                             if (morph.progress == 0f || morph.progress == 1f) {
@@ -203,8 +232,9 @@ fun CalendarScreen(
                     Spacer(modifier = Modifier.height(AppTheme.Space12))
 
                     Row(modifier = Modifier.fillMaxWidth()
-                        .graphicsLayer { alpha = (1f - progress * 5f).coerceAtLeast(0f) }
-                        .morphCollapse(1f - ((progress - 0.2f) / 0.8f).coerceIn(0f, 1f))) {
+                        .graphicsLayer { alpha = (1f - progressProvider() * 5f).coerceAtLeast(0f) }
+                        .morphCollapse(weekdayFadeProvider)
+                        .then(if (isMorphStarted) Modifier.clearAndSetSemantics { } else Modifier)) {
                         ITALIAN_WEEKDAY_INITIALS.forEach { initial ->
                             Text(
                                 text = initial,
@@ -225,22 +255,34 @@ fun CalendarScreen(
                         targetState = visibleYear * 100 + visibleMonth,
                         modifier = Modifier.fillMaxWidth().clipToBounds(),
                         transitionSpec = {
-                            val forward = targetState > initialState
-                            androidx.compose.animation.ContentTransform(
-                                targetContentEnter = androidx.compose.animation.fadeIn(
-                                    circolareplus.design.ailaFadeSpec(220, delayMillis = 60)
-                                ) + androidx.compose.animation.slideInHorizontally(
-                                    circolareplus.design.ailaNavigationSpring()
-                                ) { w -> if (forward) w / 4 else -w / 4 },
-                                initialContentExit = androidx.compose.animation.fadeOut(
-                                    circolareplus.design.ailaFadeSpec(120)
-                                ) + androidx.compose.animation.slideOutHorizontally(
-                                    circolareplus.design.ailaNavigationSpring()
-                                ) { w -> if (forward) -w / 4 else w / 4 },
-                                sizeTransform = androidx.compose.animation.SizeTransform(clip = false) { _, _ ->
-                                    circolareplus.design.ailaNavigationSpring()
-                                }
-                            )
+                            if (liteEffects) {
+                                androidx.compose.animation.ContentTransform(
+                                    targetContentEnter = androidx.compose.animation.fadeIn(
+                                        circolareplus.design.ailaFadeSpec(140)
+                                    ),
+                                    initialContentExit = androidx.compose.animation.fadeOut(
+                                        circolareplus.design.ailaFadeSpec(90)
+                                    ),
+                                    sizeTransform = null
+                                )
+                            } else {
+                                val forward = targetState > initialState
+                                androidx.compose.animation.ContentTransform(
+                                    targetContentEnter = androidx.compose.animation.fadeIn(
+                                        circolareplus.design.ailaFadeSpec(220, delayMillis = 60)
+                                    ) + androidx.compose.animation.slideInHorizontally(
+                                        circolareplus.design.ailaNavigationSpring()
+                                    ) { w -> if (forward) w / 4 else -w / 4 },
+                                    initialContentExit = androidx.compose.animation.fadeOut(
+                                        circolareplus.design.ailaFadeSpec(120)
+                                    ) + androidx.compose.animation.slideOutHorizontally(
+                                        circolareplus.design.ailaNavigationSpring()
+                                    ) { w -> if (forward) -w / 4 else w / 4 },
+                                    sizeTransform = androidx.compose.animation.SizeTransform(clip = false) { _, _ ->
+                                        circolareplus.design.ailaNavigationSpring()
+                                    }
+                                )
+                            }
                         },
                         label = "monthGrid"
                     ) { key ->
@@ -248,14 +290,19 @@ fun CalendarScreen(
                         val gridMonth = key % 100
                         val gridDays = remember(gridYear, gridMonth) { daysInMonth(gridYear, gridMonth) }
                         val gridBlanks = remember(gridYear, gridMonth) { firstWeekdayOfMonth(gridYear, gridMonth) }
-                        val gridEventsByDay = remember(events, gridYear, gridMonth, selectedCategoryFilter) {
-                            events
-                                .filter { selectedCategoryFilter == null || it.category == selectedCategoryFilter }
-                                .mapNotNull { event -> parseIsoDate(event.date)?.takeIf { it.year == gridYear && it.month == gridMonth }?.let { it.day to event } }
-                                .groupBy({ it.first }, { it.second })
+                        val gridEventsByDay = remember(events, gridYear, gridMonth, selectedCategoryFilter, visibleYear, visibleMonth, eventsByDay) {
+                            if (gridYear == visibleYear && gridMonth == visibleMonth) {
+                                eventsByDay
+                            } else {
+                                events
+                                    .filter { selectedCategoryFilter == null || it.category == selectedCategoryFilter }
+                                    .mapNotNull { event -> parseIsoDate(event.date)?.takeIf { it.year == gridYear && it.month == gridMonth }?.let { it.day to event } }
+                                    .groupBy({ it.first }, { it.second })
+                            }
                         }
-                        val defaultEventChoice = remember(AppTheme.accent, AppTheme.isDarkMode) {
-                            SubjectColors.Choice("aila", "AILA", listOf(AppTheme.PrimaryBlue))
+                        val primaryBlue = AppTheme.PrimaryBlue
+                        val defaultEventChoice = remember(primaryBlue) {
+                            SubjectColors.Choice("aila", "AILA", listOf(primaryBlue))
                         }
                         val gridEventColors = remember(gridEventsByDay, daySelectorColorsEnabled, subjectColorOverrides, defaultEventChoice) {
                             if (!daySelectorColorsEnabled) emptyMap()
@@ -272,8 +319,8 @@ fun CalendarScreen(
                             today = todayDate.takeIf { it.year == gridYear && it.month == gridMonth },
                             daysWithEvents = gridEventsByDay.keys,
                             eventColorsByDay = gridEventColors,
-                            onSelectDay = { if (morph.progress == 0f) selectedDay = it },
-                            progress = progress,
+                            onSelectDay = onSelectDay,
+                            progressProvider = progressProvider,
                             monthLabel = ITALIAN_MONTHS.getOrElse(gridMonth) { "" }
                         )
                     }
@@ -283,15 +330,12 @@ fun CalendarScreen(
         }
         val filtersSection: @Composable () -> Unit = {
             // Mostra tutti i tag effettivamente usati nel calendario, non solo tre categorie.
-            val categoryFilterOptions = remember {
-                listOf<CalendarEventCategory?>(null) + CalendarEventCategory.entries
-            }
             circolareplus.design.AilaSlidingChipRow(
-                selectedIndex = categoryFilterOptions.indexOf(selectedCategoryFilter),
-                itemCount = categoryFilterOptions.size,
+                selectedIndex = CATEGORY_FILTER_OPTIONS.indexOf(selectedCategoryFilter),
+                itemCount = CATEGORY_FILTER_OPTIONS.size,
                 modifier = Modifier.fillMaxWidth().ailaAppear(1)
             ) { chipModifier ->
-                categoryFilterOptions.forEachIndexed { index, category ->
+                CATEGORY_FILTER_OPTIONS.forEachIndexed { index, category ->
                     val label = when (category) {
                         null -> "Tutte"
                         CalendarEventCategory.VERIFICA -> "Verifiche"
@@ -327,8 +371,9 @@ fun CalendarScreen(
             // La molla sull'altezza: la card "Nessun evento" lascia il posto al nuovo evento, e le
             // card sotto scendono, invece di saltare.
             Column(
-                modifier = Modifier.fillMaxWidth().animateContentSize(
-                    circolareplus.design.ailaNavigationSpring()
+                modifier = Modifier.fillMaxWidth().then(
+                    if (liteEffects) Modifier
+                    else Modifier.animateContentSize(circolareplus.design.ailaNavigationSpring())
                 )
             ) {
                 conflicts[selectedDateIso].orEmpty().forEach { conflict ->
@@ -356,7 +401,9 @@ fun CalendarScreen(
                             val visibleState = remember {
                                 androidx.compose.animation.core.MutableTransitionState(!animateIn)
                             }
-                            val highlight = remember { androidx.compose.animation.core.Animatable(if (animateIn) 1f else 0f) }
+                            val highlight = remember(animateIn) {
+                                if (animateIn) androidx.compose.animation.core.Animatable(1f) else null
+                            }
                             // Eliminata (dal foglio o dal cestino): la card esce chiudendosi, poi il
                             // chiamante la toglie davvero. Se l'eliminazione fallisce rientra.
                             val removing = event.id in removingEventIds
@@ -370,12 +417,12 @@ fun CalendarScreen(
                                     visibleState.targetState = true
                                 }
                             }
-                            LaunchedEffect(Unit) {
-                                if (animateIn) delay(240)
-                                visibleState.targetState = true
-                                if (animateIn) {
+                            if (animateIn) {
+                                LaunchedEffect(Unit) {
+                                    delay(240)
+                                    visibleState.targetState = true
                                     delay(300)
-                                    highlight.animateTo(0f, circolareplus.design.ailaFadeSpec(1500))
+                                    highlight?.animateTo(0f, circolareplus.design.ailaFadeSpec(1500))
                                 }
                             }
                             val highlightColor = AppTheme.PrimaryBlue
@@ -400,27 +447,28 @@ fun CalendarScreen(
                                     )
                             ) {
                                 Column {
+                                    val cardModifier = Modifier.ailaAppear(index + 3).let { base ->
+                                        if (highlight == null) base else base.drawWithContent {
+                                            drawContent()
+                                            val a = highlight.value
+                                            if (a > 0f) {
+                                                val stroke = 2.dp.toPx()
+                                                drawRoundRect(
+                                                    color = highlightColor.copy(alpha = 0.7f * a),
+                                                    topLeft = Offset(stroke / 2, stroke / 2),
+                                                    size = Size(size.width - stroke, size.height - stroke),
+                                                    cornerRadius = CornerRadius(highlightRadius.toPx()),
+                                                    style = Stroke(width = stroke)
+                                                )
+                                            }
+                                        }
+                                    }
                                     CalendarEventCard(
                                         event = event,
                                         onClick = { onEventClick(event) },
                                         subjectColorsEnabled = subjectColorsEnabled,
                                         subjectColorOverrides = subjectColorOverrides,
-                                        modifier = Modifier
-                                            .ailaAppear(index + 3)
-                                            .drawWithContent {
-                                                drawContent()
-                                                val a = highlight.value
-                                                if (a > 0f) {
-                                                    val stroke = 2.dp.toPx()
-                                                    drawRoundRect(
-                                                        color = highlightColor.copy(alpha = 0.7f * a),
-                                                        topLeft = Offset(stroke / 2, stroke / 2),
-                                                        size = Size(size.width - stroke, size.height - stroke),
-                                                        cornerRadius = CornerRadius(highlightRadius.toPx()),
-                                                        style = Stroke(width = stroke)
-                                                    )
-                                                }
-                                            }
+                                        modifier = cardModifier
                                     )
                                     if (index != selectedEvents.lastIndex) {
                                         Spacer(modifier = Modifier.height(AppTheme.Space12))
@@ -439,7 +487,7 @@ fun CalendarScreen(
             // Tablet e iPad larghi: il mese a sinistra, i filtri e gli eventi del giorno scelto a
             // destra, ognuno col suo scorrimento: toccando un giorno i suoi eventi compaiono
             // accanto invece che sotto al mese.
-            CalendarMorphWideLayout(progress, Modifier.fillMaxWidth().weight(1f)) {
+            CalendarMorphWideLayout(progressProvider, Modifier.fillMaxWidth().weight(1f)) {
                 Column(
                     modifier = Modifier
                         .fillMaxHeight()
@@ -447,15 +495,20 @@ fun CalendarScreen(
                         .then(listPadding)
                 ) {
                     monthSection()
-                    Column(Modifier.fillMaxWidth().morphCollapse(progress)) {
-                        TimetableTimeline(classLabel, selectedDate, progress, subjectColorsEnabled, subjectColorOverrides)
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .morphCollapse(progressProvider)
+                            .then(if (isTimetableCollapsed) Modifier.clearAndSetSemantics { } else Modifier)
+                    ) {
+                        TimetableTimeline(classLabel, selectedDate, progressProvider, subjectColorsEnabled, subjectColorOverrides)
                     }
                 }
                 Column(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .graphicsLayer { alpha = 1f - progress }
-                        .morphInactive(progress > 0f)
+                        .graphicsLayer { alpha = 1f - progressProvider() }
+                        .morphInactive { progressProvider() > 0f }
+                        .then(if (isMorphStarted) Modifier.clearAndSetSemantics { } else Modifier)
                         .verticalScroll(rememberScrollState())
                         .then(listPadding)
                 ) {
@@ -508,18 +561,22 @@ fun CalendarScreen(
                     .then(listPadding)
             ) {
                 monthSection()
-                if (progress > 0f) {
-                    Column(Modifier.fillMaxWidth().morphCollapse(progress)) {
-                        TimetableTimeline(classLabel, selectedDate, progress, subjectColorsEnabled, subjectColorOverrides)
-                    }
+                Column(
+                    Modifier.fillMaxWidth()
+                        .morphCollapse(progressProvider)
+                        .then(if (isTimetableCollapsed) Modifier.clearAndSetSemantics { } else Modifier)
+                ) {
+                    TimetableTimeline(classLabel, selectedDate, progressProvider, subjectColorsEnabled, subjectColorOverrides)
                 }
-                if (progress < 1f) {
-                    Column(Modifier.fillMaxWidth().morphCollapse(1f - progress)) {
-                        Spacer(modifier = Modifier.height(AppTheme.Space20))
-                        filtersSection()
-                        Spacer(modifier = Modifier.height(AppTheme.Space20))
-                        daySection()
-                    }
+                Column(
+                    Modifier.fillMaxWidth()
+                        .morphCollapse(calendarInverseProgress)
+                        .then(if (isTimetableMode) Modifier.clearAndSetSemantics { } else Modifier)
+                ) {
+                    Spacer(modifier = Modifier.height(AppTheme.Space20))
+                    filtersSection()
+                    Spacer(modifier = Modifier.height(AppTheme.Space20))
+                    daySection()
                 }
             }
         }
@@ -533,59 +590,68 @@ private fun MonthNavigator(
     year: Int,
     month: Int,
     date: CivilDate,
-    progress: Float,
+    progressProvider: () -> Float,
+    isMorphStarted: Boolean,
+    isTimetableMode: Boolean,
     onToday: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit
 ) {
+    val weekdayTitle = remember(date) {
+        circolareplus.util.ITALIAN_WEEKDAYS[circolareplus.util.weekdayOf(date)].replaceFirstChar { it.uppercase() } + " · ${date.year}"
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MonthArrow(contentDescription = if (progress == 1f) "Giorno precedente" else "Mese precedente", onClick = onPrevious) {
+        MonthArrow(contentDescription = if (isTimetableMode) "Giorno precedente" else "Mese precedente", onClick = onPrevious) {
             AppIcons.ChevronLeft(modifier = Modifier.size(18.dp), color = AppTheme.TextDark)
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-        androidx.compose.animation.AnimatedContent(
-            targetState = year * 100 + month,
-            modifier = Modifier.graphicsLayer { alpha = (1f - progress * 2f).coerceAtLeast(0f) }
-                .then(if (progress > 0f) Modifier.clearAndSetSemantics { } else Modifier),
-            transitionSpec = {
-                androidx.compose.animation.ContentTransform(
-                    targetContentEnter = androidx.compose.animation.fadeIn(
-                        circolareplus.design.ailaFadeSpec(200, delayMillis = 60)
-                    ),
-                    initialContentExit = androidx.compose.animation.fadeOut(
-                        circolareplus.design.ailaFadeSpec(100)
+            androidx.compose.animation.AnimatedContent(
+                targetState = year * 100 + month,
+                modifier = Modifier.graphicsLayer { alpha = (1f - progressProvider() * 2f).coerceAtLeast(0f) }
+                    .then(if (isMorphStarted) Modifier.clearAndSetSemantics { } else Modifier),
+                transitionSpec = {
+                    androidx.compose.animation.ContentTransform(
+                        targetContentEnter = androidx.compose.animation.fadeIn(
+                            circolareplus.design.ailaFadeSpec(200, delayMillis = 60)
+                        ),
+                        initialContentExit = androidx.compose.animation.fadeOut(
+                            circolareplus.design.ailaFadeSpec(100)
+                        )
                     )
+                },
+                label = "monthTitle"
+            ) { key ->
+                Text(
+                    text = "${ITALIAN_MONTHS.getOrElse(key % 100) { "" }} ${key / 100}",
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = AppTheme.TextDark
                 )
-            },
-            label = "monthTitle"
-        ) { key ->
+            }
             Text(
-                text = "${ITALIAN_MONTHS.getOrElse(key % 100) { "" }} ${key / 100}",
+                weekdayTitle,
+                style = MaterialTheme.typography.titleMedium, color = AppTheme.TextDark,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleMedium,
-                color = AppTheme.TextDark
+                modifier = Modifier.graphicsLayer { alpha = ((progressProvider() - 0.5f) * 2f).coerceAtLeast(0f) }
+                    .then(if (!isTimetableMode) Modifier.clearAndSetSemantics { } else Modifier)
             )
-        }
-        Text(circolareplus.util.ITALIAN_WEEKDAYS[circolareplus.util.weekdayOf(date)].replaceFirstChar { it.uppercase() } + " · ${date.year}",
-            style = MaterialTheme.typography.titleMedium, color = AppTheme.TextDark,
-            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            modifier = Modifier.graphicsLayer { alpha = ((progress - 0.5f) * 2f).coerceAtLeast(0f) }
-                .then(if (progress < 1f) Modifier.clearAndSetSemantics { } else Modifier))
         }
         androidx.compose.material3.TextButton(
             onClick = onToday,
             modifier = Modifier.height(44.dp)
-                .graphicsLayer { alpha = ((progress - 0.7f) / 0.3f).coerceIn(0f, 1f) }
-                .morphInactive(progress < 1f).clipToBounds().layout { measurable, constraints ->
+                .graphicsLayer { alpha = ((progressProvider() - 0.7f) / 0.3f).coerceIn(0f, 1f) }
+                .morphInactive { progressProvider() < 1f }
+                .then(if (!isTimetableMode) Modifier.clearAndSetSemantics { } else Modifier)
+                .clipToBounds().layout { measurable, constraints ->
                     val child = measurable.measure(constraints.copy(minWidth = 0))
-                    layout((child.width * progress).toInt(), child.height) { child.place(0, 0) }
+                    layout((child.width * progressProvider()).toInt(), child.height) { child.place(0, 0) }
                 }.width(64.dp)
         ) { Text("Oggi", maxLines = 1, color = AppTheme.AccentCyan) }
-        MonthArrow(contentDescription = if (progress == 1f) "Giorno successivo" else "Mese successivo", onClick = onNext) {
+        MonthArrow(contentDescription = if (isTimetableMode) "Giorno successivo" else "Mese successivo", onClick = onNext) {
             AppIcons.ChevronRight(modifier = Modifier.size(18.dp), color = AppTheme.TextDark)
         }
     }
@@ -613,39 +679,69 @@ private fun MonthGrid(
     daysWithEvents: Set<Int>,
     eventColorsByDay: Map<Int, List<SubjectColors.Choice>> = emptyMap(),
     onSelectDay: (Int) -> Unit,
-    progress: Float = 0f,
+    progressProvider: () -> Float,
     monthLabel: String = ""
 ) {
+    val zeroProgressProvider: () -> Float = remember { { 0f } }
+    val isMorphing by remember(progressProvider) { derivedStateOf { progressProvider() > 0f } }
+    val clearSemanticsModifier = remember { Modifier.clearAndSetSemantics { } }
     Layout(content = {
         for (day in 1..daysCount) {
             val selected = day == selectedDay
-            DayCell(day = day, isSelected = selected, isToday = today?.day == day,
-                hasEvents = day in daysWithEvents, onClick = { onSelectDay(day) },
+            DayCell(
+                day = day,
+                isSelected = selected,
+                isToday = today?.day == day,
+                hasEvents = day in daysWithEvents,
+                onSelectDay = onSelectDay,
                 eventColors = eventColorsByDay[day].orEmpty(),
-                progress = if (selected) progress else 0f, monthLabel = monthLabel,
-                modifier = Modifier.graphicsLayer {
-                    alpha = if (selected) 1f else (1f - progress * 1.8f).coerceAtLeast(0f)
-                }.then(if (!selected && progress > 0f) Modifier.clearAndSetSemantics { } else Modifier))
+                progressProvider = if (selected) progressProvider else zeroProgressProvider,
+                isMorphing = isMorphing,
+                monthLabel = monthLabel,
+                modifier = if (!selected && isMorphing) clearSemanticsModifier else Modifier
+            )
         }
     }, modifier = Modifier.fillMaxWidth().clipToBounds()) { measurables, constraints ->
+        val progress = progressProvider()
         val width = constraints.maxWidth
         val cellWidth = width / 7
-        val children = measurables.mapIndexed { index, measurable ->
+        val gapPx = 2.dp.roundToPx()
+        val children = ArrayList<Placeable>(measurables.size)
+        var rowHeight = 0
+        for (index in measurables.indices) {
             val selected = index + 1 == selectedDay
             val w = if (selected) (cellWidth + (width - cellWidth) * progress).toInt() else cellWidth
-            measurable.measure(constraints.copy(minWidth = w, maxWidth = w, minHeight = 0))
+            val placeable = measurables[index].measure(constraints.copy(minWidth = w, maxWidth = w, minHeight = 0))
+            children.add(placeable)
+            if (placeable.height > rowHeight) rowHeight = placeable.height
         }
-        val rowHeight = children.maxOfOrNull { it.height } ?: 0
         val rows = (leadingBlanks + daysCount + 6) / 7
-        val fullHeight = rows * rowHeight + (rows - 1) * 2.dp.roundToPx()
+        val fullHeight = rows * rowHeight + (rows - 1) * gapPx
         val height = (fullHeight + (rowHeight - fullHeight) * progress).toInt()
+        val stepY = rowHeight + gapPx
+        val invProgress = 1f - progress
+        val unselectedAlpha = (1f - progress * 1.8f).coerceAtLeast(0f)
+        val selectedIndex = selectedDay - 1
         layout(width, height) {
-            // Place the selected child last so it remains above fading neighbours.
-            children.indices.sortedBy { if (it + 1 == selectedDay) 1 else 0 }.forEach { index ->
+            for (index in children.indices) {
+                if (index == selectedIndex) continue
                 val cell = leadingBlanks + index
-                val x = (cell % 7 * cellWidth * (1f - progress)).toInt()
-                val y = (cell / 7 * (rowHeight + 2.dp.roundToPx()) * (1f - progress)).toInt()
-                children[index].placeRelative(x, y)
+                val x = (cell % 7 * cellWidth * invProgress).toInt()
+                val y = (cell / 7 * stepY * invProgress).toInt()
+                if (progress > 0f) {
+                    children[index].placeRelativeWithLayer(x, y) {
+                        alpha = unselectedAlpha
+                    }
+                } else {
+                    children[index].placeRelative(x, y)
+                }
+            }
+            // Place the selected child last so it remains above fading neighbours.
+            if (selectedIndex in children.indices) {
+                val cell = leadingBlanks + selectedIndex
+                val x = (cell % 7 * cellWidth * invProgress).toInt()
+                val y = (cell / 7 * stepY * invProgress).toInt()
+                children[selectedIndex].placeRelative(x, y)
             }
         }
     }
@@ -658,11 +754,38 @@ private fun DayCell(
     isToday: Boolean,
     hasEvents: Boolean,
     eventColors: List<SubjectColors.Choice> = emptyList(),
-    onClick: () -> Unit,
+    onSelectDay: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    progress: Float = 0f,
+    progressProvider: () -> Float,
+    isMorphing: Boolean = false,
     monthLabel: String = ""
 ) {
+    val smallRadius = AppTheme.SmallElementRadius
+    val cellShape = remember(smallRadius) { RoundedCornerShape(smallRadius) }
+    val primaryBlue = AppTheme.PrimaryBlue
+    val primaryGradient = AppTheme.PrimaryGradient
+    val accentCyan = AppTheme.AccentCyan
+    val textDark = AppTheme.TextDark
+    val selectedStartColor = if (AppTheme.isNothing) AppTheme.OnSelection else Color.White
+    val darkMode = AppTheme.isDarkMode
+    val whiteDotBorder = AppTheme.TextMuted.copy(alpha = 0.8f)
+    val baseTitleSmall = MaterialTheme.typography.titleSmall
+    val isBold = isSelected || isToday
+    val dayTextStyle = remember(baseTitleSmall, isBold) {
+        baseTitleSmall.copy(
+            fontSize = 20.sp,
+            lineHeight = 22.sp,
+            fontWeight = if (isBold) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+    val dots = remember(eventColors) { if (eventColors.size > 3) eventColors.take(3) else eventColors }
+    val dotsWidth = if (dots.isNotEmpty()) (dots.size * 5 + (dots.size - 1) * 2).dp else 5.dp
+    val dotsDescription = remember(dots) {
+        if (dots.isEmpty()) null
+        else dots.mapIndexed { index, choice -> "Evento ${index + 1}: ${choice.label}" }.joinToString(", ")
+    }
+    val fallbackDotColor = if (isSelected) Color.White else primaryBlue
+
     Box(
         modifier = modifier.heightIn(min = 46.dp),
         contentAlignment = Alignment.Center
@@ -674,74 +797,125 @@ private fun DayCell(
             // stavano e l'evidenziazione del giorno scelto si sovrapponeva a quelli accanto.
             // Altezza minima e non fissa: col testo di sistema ingrandito il numero non si taglia.
             modifier = Modifier
-                .widthIn(max = if (progress == 0f) 40.dp else androidx.compose.ui.unit.Dp.Infinity)
+                .widthIn(max = if (isSelected && isMorphing) androidx.compose.ui.unit.Dp.Infinity else 40.dp)
                 .fillMaxWidth()
                 .heightIn(min = 42.dp)
-                .clip(RoundedCornerShape(AppTheme.SmallElementRadius))
+                .clip(cellShape)
                 .then(
                     when {
-                        isSelected -> if (progress == 0f) Modifier.background(AppTheme.PrimaryGradient)
-                            else Modifier.background(AppTheme.PrimaryBlue.copy(alpha = 1f - progress))
-                        isToday -> Modifier.border(
-                            1.5.dp,
-                            AppTheme.PrimaryBlue,
-                            RoundedCornerShape(AppTheme.SmallElementRadius)
-                        )
+                        isSelected -> Modifier.drawBehind {
+                            val p = progressProvider()
+                            if (p <= 0f) {
+                                drawRect(primaryGradient)
+                            } else {
+                                drawRect(primaryBlue.copy(alpha = 1f - p))
+                            }
+                        }
+                        isToday -> Modifier.border(1.5.dp, primaryBlue, cellShape)
                         else -> Modifier
                     }
                 )
-                .then(if (progress == 0f) Modifier.clickable { onClick() } else Modifier)
+                .then(if (!isMorphing) Modifier.clickable { onSelectDay(day) } else Modifier)
                 .padding(top = 7.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            Text(
-                text = "$day",
-                fontSize = (14f + 6f * progress).sp,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium,
-                color = when {
-                    isSelected -> androidx.compose.ui.graphics.lerp(if(AppTheme.isNothing) AppTheme.OnSelection else Color.White, AppTheme.AccentCyan, progress)
-                    isToday -> AppTheme.PrimaryBlue
-                    else -> AppTheme.TextDark
+                if (isSelected) {
+                    BasicText(
+                        text = day.toString(),
+                        style = dayTextStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                        color = ColorProducer { lerp(selectedStartColor, accentCyan, progressProvider()) },
+                        modifier = Modifier.graphicsLayer {
+                            val s = 0.7f + 0.3f * progressProvider()
+                            scaleX = s
+                            scaleY = s
+                        }
+                    )
+                } else {
+                    Text(
+                        text = day.toString(),
+                        style = dayTextStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                        color = if (isToday) primaryBlue else textDark,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = 0.7f
+                            scaleY = 0.7f
+                        }
+                    )
                 }
-            )
-            if (progress > 0f) Text(" $monthLabel", style = MaterialTheme.typography.titleMedium,
-                color = AppTheme.TextDark, maxLines = 1, softWrap = false,
-                modifier = Modifier.graphicsLayer { alpha = ((progress - 0.33f) / 0.5f).coerceIn(0f, 1f) }.clipToBounds().layout { measurable, constraints ->
-                    val child = measurable.measure(constraints.copy(minWidth = 0, maxWidth = androidx.compose.ui.unit.Constraints.Infinity))
-                    layout((child.width * (progress * 3f).coerceAtMost(1f)).toInt(), child.height) { child.place(0, 0) }
-                })
+                if (isSelected && isMorphing) {
+                    Text(
+                        " $monthLabel",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = textDark,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .graphicsLayer { alpha = ((progressProvider() - 0.33f) / 0.5f).coerceIn(0f, 1f) }
+                            .clipToBounds()
+                            .layout { measurable, constraints ->
+                                val p = progressProvider()
+                                val child = measurable.measure(constraints.copy(minWidth = 0, maxWidth = androidx.compose.ui.unit.Constraints.Infinity))
+                                layout((child.width * (p * 3f).coerceAtMost(1f)).toInt(), child.height) { child.place(0, 0) }
+                            }
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(AppTheme.Space4))
-            if (eventColors.isNotEmpty() && progress == 0f) {
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    eventColors.take(3).forEachIndexed { index, choice ->
-                        Box(
-                            Modifier.size(5.dp).clip(CircleShape).background(choice.brush)
-                                .border(
-                                    0.5.dp,
-                                    when {
-                                        choice.key == "black" && AppTheme.isDarkMode -> SubjectColors.darkBlackOutline
-                                        choice.key == "white" -> AppTheme.TextMuted.copy(alpha = 0.8f)
-                                        isSelected && choice.key == "yellow" -> Color(0xFF8A7900)
-                                        else -> Color.Transparent
-                                    },
-                                    CircleShape
-                                )
-                                .semantics { contentDescription = "Evento ${index + 1}: ${choice.label}" }
-                        )
+            Spacer(
+                modifier = Modifier
+                    .size(width = dotsWidth, height = 5.dp)
+                    .then(
+                        if (dotsDescription != null && !isMorphing) {
+                            Modifier.semantics { contentDescription = dotsDescription }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .drawBehind {
+                        if (progressProvider() > 0f) return@drawBehind
+                        val dotSize = 5.dp.toPx()
+                        val radius = dotSize / 2f
+                        val cy = size.height / 2f
+                        if (dots.isNotEmpty()) {
+                            val gap = 2.dp.toPx()
+                            val strokeWidth = 0.5.dp.toPx()
+                            val strokeRadius = radius - strokeWidth / 2f
+                            for (i in dots.indices) {
+                                val choice = dots[i]
+                                val left = i * (dotSize + gap)
+                                val center = Offset(left + radius, cy)
+                                if (choice.colors.size == 1) {
+                                    drawCircle(color = choice.colors[0], radius = radius, center = center)
+                                } else {
+                                    drawCircle(
+                                        brush = Brush.horizontalGradient(choice.colors, startX = left, endX = left + dotSize),
+                                        radius = radius,
+                                        center = center
+                                    )
+                                }
+                                val borderColor = when {
+                                    choice.key == "black" && darkMode -> SubjectColors.darkBlackOutline
+                                    choice.key == "white" -> whiteDotBorder
+                                    isSelected && choice.key == "yellow" -> DotYellowSelectedBorder
+                                    else -> Color.Transparent
+                                }
+                                if (borderColor != Color.Transparent) {
+                                    drawCircle(
+                                        color = borderColor,
+                                        radius = strokeRadius,
+                                        center = center,
+                                        style = Stroke(width = strokeWidth)
+                                    )
+                                }
+                            }
+                        } else if (hasEvents) {
+                            drawCircle(color = fallbackDotColor, radius = radius, center = Offset(size.width / 2f, cy))
+                        }
                     }
-                }
-            } else {
-                AilaDot(
-                    color = when {
-                        !hasEvents || progress > 0f -> Color.Transparent
-                        isSelected -> Color.White
-                        else -> AppTheme.PrimaryBlue
-                    },
-                    size = 5.dp
-                )
-            }
+            )
         }
     }
 }
@@ -756,7 +930,18 @@ fun CalendarEventCard(
     subjectColorsEnabled: Boolean = false,
     subjectColorOverrides: Map<String, String> = emptyMap()
 ) {
-    val subjectColor = if (subjectColorsEnabled) SubjectColors.choiceForSubject(event.title, subjectColorOverrides) else null
+    val subjectColor = remember(subjectColorsEnabled, event.title, subjectColorOverrides) {
+        if (subjectColorsEnabled) SubjectColors.choiceForSubject(event.title, subjectColorOverrides) else null
+    }
+    val dayLabel = remember(showDate, event.date) {
+        if (showDate) {
+            parseIsoDate(event.date.take(10).trim())?.let { "${it.day} ${ITALIAN_MONTHS.getOrElse(it.month) { "" }}" }
+        } else null
+    }
+    val timeText = remember(dayLabel, event.time) {
+        val baseTime = event.time ?: "Tutto il giorno"
+        if (dayLabel != null) "$dayLabel \u00B7 $baseTime" else baseTime
+    }
     // transformKey: al ritorno il dettaglio si richiude su questa card, dove sta adesso.
     AilaCard(onClick = onClick, modifier = modifier, transformKey = "event:${event.id}") {
         Row(
@@ -802,11 +987,8 @@ fun CalendarEventCard(
                     maxLines = 2
                 )
                 Spacer(modifier = Modifier.height(2.dp))
-                val dayLabel = if (showDate) {
-                    parseIsoDate(event.date.take(10).trim())?.let { "${it.day} ${ITALIAN_MONTHS.getOrElse(it.month) { "" }}" }
-                } else null
                 Text(
-                    text = listOfNotNull(dayLabel, event.time ?: "Tutto il giorno").joinToString(" \u00B7 "),
+                    text = timeText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = AppTheme.TextMuted
                 )

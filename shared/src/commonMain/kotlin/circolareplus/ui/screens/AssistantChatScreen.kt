@@ -64,6 +64,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -233,13 +235,14 @@ fun AssistantChatScreen(
         }
     }
 
+    val drawerOpenForBack by remember { androidx.compose.runtime.derivedStateOf { drawerProgress.value > 0.05f } }
     circolareplus.platform.PlatformBackHandler(
-        enabled = isModelSheetOpen || isSearchOpen || drawerProgress.value > 0.05f
+        enabled = isModelSheetOpen || isSearchOpen || drawerOpenForBack
     ) {
         when {
             isModelSheetOpen -> isModelSheetOpen = false
             isSearchOpen -> isSearchOpen = false
-            drawerProgress.value > 0.05f -> setDrawerOpen(false)
+            drawerOpenForBack -> setDrawerOpen(false)
         }
     }
 
@@ -1333,7 +1336,8 @@ private fun AssistantThinkingRow(
         displayEntries.count { it.kind == AssistantTraceKind.STEP }
     }
 
-    val shimmerOffset = if (AppTheme.reduceMotion) 0.5f else {
+    val reduceMotion = AppTheme.reduceMotion || AppTheme.liteEffects
+    val shimmerState: State<Float>? = if (reduceMotion) null else {
         val transition = rememberInfiniteTransition(label = "thinkingShimmer")
         transition.animateFloat(
             initialValue = -0.6f,
@@ -1343,25 +1347,13 @@ private fun AssistantThinkingRow(
                 repeatMode = RepeatMode.Restart
             ),
             label = "thinkingShimmerOffset"
-        ).value
+        )
     }
-    val shimmerBrush = Brush.linearGradient(
-        colors = listOf(
-            palette.inkMuted.copy(alpha = 0.72f),
-            palette.ink,
-            palette.inkMuted.copy(alpha = 0.72f)
-        ),
-        start = Offset(shimmerOffset * 320f - 100f, 0f),
-        end = Offset(shimmerOffset * 320f + 100f, 0f)
-    )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .animateContentSize(
-                if (AppTheme.reduceMotion) tween(0) else spring(dampingRatio = 0.86f, stiffness = 360f)
-            )
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1388,7 +1380,7 @@ private fun AssistantThinkingRow(
                 AnimatedContent(
                     targetState = phaseLabel,
                     transitionSpec = {
-                        if (AppTheme.reduceMotion) {
+                        if (reduceMotion) {
                             fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                         } else {
                             (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 3 }) togetherWith
@@ -1398,15 +1390,10 @@ private fun AssistantThinkingRow(
                     modifier = Modifier.weight(1f, fill = false),
                     label = "thinkingPhaseText"
                 ) { label ->
-                    Text(
+                    ThinkingShimmerText(
                         text = label,
-                        style = TextStyle(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            brush = shimmerBrush
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        palette = palette,
+                        shimmerOffset = shimmerState?.let { s -> { s.value } },
                         modifier = Modifier.clearAndSetSemantics { }
                     )
                 }
@@ -1456,9 +1443,9 @@ private fun AssistantThinkingRow(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = if (AppTheme.reduceMotion) fadeIn(tween(0))
+            enter = if (reduceMotion) fadeIn(tween(0))
                 else expandVertically(spring(dampingRatio = 0.86f, stiffness = 360f)) + fadeIn(tween(220)),
-            exit = if (AppTheme.reduceMotion) fadeOut(tween(0))
+            exit = if (reduceMotion) fadeOut(tween(0))
                 else shrinkVertically(spring(dampingRatio = 0.9f, stiffness = 420f)) + fadeOut(tween(150))
         ) {
             AssistantReasoningPanel(
@@ -1470,6 +1457,52 @@ private fun AssistantThinkingRow(
         }
     }
 }
+
+@Composable
+private fun ThinkingShimmerText(
+    text: String,
+    palette: AssistantSurfacePalette,
+    shimmerOffset: (() -> Float)?,
+    modifier: Modifier = Modifier
+) {
+    if (shimmerOffset == null) {
+        Text(
+            text = text,
+            style = TextStyle(
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = palette.inkMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier
+        )
+        return
+    }
+    val offset = shimmerOffset()
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(
+            palette.inkMuted.copy(alpha = 0.72f),
+            palette.ink,
+            palette.inkMuted.copy(alpha = 0.72f)
+        ),
+        start = Offset(offset * 320f - 100f, 0f),
+        end = Offset(offset * 320f + 100f, 0f)
+    )
+    Text(
+        text = text,
+        style = TextStyle(
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            brush = shimmerBrush
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+    )
+}
+
+private val REASONING_PARAGRAPH_REGEX = Regex("""\n{2,}""")
 
 private fun resolveMessageTrace(message: AssistantMessage): List<AssistantTraceEntry> {
     if (message.reasoningSteps.isNotEmpty()) return message.reasoningSteps
@@ -1498,7 +1531,7 @@ private fun resolveLiveTrace(
 private fun parseSummaryFallbackEntries(summary: String): List<AssistantTraceEntry> {
     val result = mutableListOf<AssistantTraceEntry>()
     summary.replace("\r\n", "\n")
-        .split(Regex("""\n{2,}"""))
+        .split(REASONING_PARAGRAPH_REGEX)
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .forEach { chunk ->
@@ -1516,6 +1549,8 @@ private fun parseSummaryFallbackEntries(summary: String): List<AssistantTraceEnt
         }
     return result
 }
+
+private val FULL_ALPHA: () -> Float = { 1f }
 
 @Composable
 private fun AssistantReasoningPanel(
@@ -1541,16 +1576,20 @@ private fun AssistantReasoningPanel(
     val contentSignature = remember(visibleEntries) {
         visibleEntries.sumOf { (entry, _) -> entry.title.length + entry.detail.length + 1 }
     }
+    val reduceMotion = AppTheme.reduceMotion || AppTheme.liteEffects
 
-    // Live streaming follows the newest entry; completed traces expand inline in full.
+    // Live streaming follows the newest entry (throttled to avoid scrolling on every token).
     LaunchedEffect(isActive, contentSignature) {
-        if (isActive && scrollState.maxValue > 0) {
-            if (AppTheme.reduceMotion) scrollState.scrollTo(scrollState.maxValue)
-            else scrollState.animateScrollTo(scrollState.maxValue, tween(220, easing = FastOutSlowInEasing))
+        if (isActive) {
+            delay(120)
+            if (scrollState.maxValue > 0) {
+                if (reduceMotion) scrollState.scrollTo(scrollState.maxValue)
+                else scrollState.animateScrollTo(scrollState.maxValue, tween(220, easing = FastOutSlowInEasing))
+            }
         }
     }
 
-    val pulseAlpha = if (!isActive || AppTheme.reduceMotion) 1f else {
+    val pulseState: State<Float>? = if (!isActive || reduceMotion) null else {
         val transition = rememberInfiniteTransition(label = "reasoningDotPulse")
         transition.animateFloat(
             initialValue = 0.35f,
@@ -1560,7 +1599,10 @@ private fun AssistantReasoningPanel(
                 repeatMode = RepeatMode.Reverse
             ),
             label = "reasoningDotAlpha"
-        ).value
+        )
+    }
+    val pulseProvider: () -> Float = remember(pulseState) {
+        if (pulseState == null) FULL_ALPHA else { { pulseState.value } }
     }
 
     val railColor = palette.inkFaint.copy(alpha = if (AppTheme.isDarkMode) 0.28f else 0.34f)
@@ -1574,6 +1616,15 @@ private fun AssistantReasoningPanel(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
+    }
+
+    val showTopFade by remember { derivedStateOf { scrollState.canScrollBackward } }
+    val showBottomFade by remember { derivedStateOf { scrollState.canScrollForward } }
+    val topFadeBrush = remember(palette.canvasBg) {
+        Brush.verticalGradient(listOf(palette.canvasBg.copy(alpha = 0.94f), Color.Transparent))
+    }
+    val bottomFadeBrush = remember(palette.canvasBg) {
+        Brush.verticalGradient(listOf(Color.Transparent, palette.canvasBg.copy(alpha = 0.94f)))
     }
 
     Box(modifier = modifier.fillMaxWidth()) {
@@ -1590,7 +1641,7 @@ private fun AssistantReasoningPanel(
                     Box(
                         modifier = Modifier
                             .size(5.dp)
-                            .graphicsLayer { alpha = pulseAlpha }
+                            .graphicsLayer { alpha = pulseProvider() }
                             .background(palette.accent, CircleShape)
                     )
                     Text(
@@ -1616,7 +1667,7 @@ private fun AssistantReasoningPanel(
                                     val isCurrent = isActive && isLastEntry
                                     ReasoningTimelineItem(
                                         dotColor = if (isCurrent) palette.accent else palette.inkFaint.copy(alpha = 0.6f),
-                                        dotAlpha = if (isCurrent) pulseAlpha else 1f,
+                                        dotAlpha = if (isCurrent) pulseProvider else FULL_ALPHA,
                                         modifier = Modifier.padding(top = if (index > 0) 2.dp else 0.dp)
                                     ) {
                                         Text(
@@ -1641,7 +1692,7 @@ private fun AssistantReasoningPanel(
                                                 is ReasoningBlock.Heading -> {
                                                     ReasoningTimelineItem(
                                                         dotColor = if (isLastBlock) palette.accent else palette.inkFaint.copy(alpha = 0.55f),
-                                                        dotAlpha = if (isLastBlock) pulseAlpha else 1f,
+                                                        dotAlpha = if (isLastBlock) pulseProvider else FULL_ALPHA,
                                                         modifier = Modifier.padding(top = if (blockIdx > 0) 2.dp else 0.dp)
                                                     ) {
                                                         Text(
@@ -1656,8 +1707,11 @@ private fun AssistantReasoningPanel(
                                                     }
                                                 }
                                                 is ReasoningBlock.Body -> {
+                                                    val formatted = remember(block.text, palette.inkMuted) {
+                                                        formatReasoningInline(block.text, palette.inkMuted)
+                                                    }
                                                     Text(
-                                                        text = formatReasoningInline(block.text, palette.inkMuted),
+                                                        text = formatted,
                                                         style = TextStyle(fontSize = 12.5.sp, lineHeight = 18.5.sp),
                                                         color = palette.inkFaint,
                                                         modifier = Modifier.padding(start = 18.dp)
@@ -1676,23 +1730,22 @@ private fun AssistantReasoningPanel(
 
         // Soft fade edges on live scrolling only, blended directly into the canvas background.
         if (isActive) {
-            val edgeColor = palette.canvasBg
-            if (scrollState.canScrollBackward) {
+            if (showTopFade) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .height(20.dp)
-                        .background(Brush.verticalGradient(listOf(edgeColor.copy(alpha = 0.94f), Color.Transparent)))
+                        .background(topFadeBrush)
                 )
             }
-            if (scrollState.canScrollForward) {
+            if (showBottomFade) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(24.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, edgeColor.copy(alpha = 0.94f))))
+                        .background(bottomFadeBrush)
                 )
             }
         }
@@ -1702,7 +1755,7 @@ private fun AssistantReasoningPanel(
 @Composable
 private fun ReasoningTimelineItem(
     dotColor: Color,
-    dotAlpha: Float = 1f,
+    dotAlpha: () -> Float = FULL_ALPHA,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -1715,7 +1768,7 @@ private fun ReasoningTimelineItem(
             modifier = Modifier
                 .padding(top = 6.dp)
                 .size(6.dp)
-                .graphicsLayer { alpha = dotAlpha }
+                .graphicsLayer { alpha = dotAlpha() }
                 .background(dotColor, CircleShape)
         )
         Box(modifier = Modifier.weight(1f)) {
@@ -1745,34 +1798,43 @@ private fun Modifier.drawReasoningRail(color: Color): Modifier = this.then(
 
 private fun formatReasoningInline(raw: String, strongColor: Color): AnnotatedString = buildAnnotatedString {
     var i = 0
-    while (i < raw.length) {
-        when {
-            raw.startsWith("**", i) -> {
-                val end = raw.indexOf("**", i + 2)
-                if (end > i + 2) {
-                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = strongColor)) {
-                        append(raw.substring(i + 2, end))
-                    }
-                    i = end + 2
-                } else {
-                    append("**")
-                    i += 2
+    val len = raw.length
+    while (i < len) {
+        val nextBold = raw.indexOf("**", i)
+        val nextCode = raw.indexOf('`', i)
+        val nextSpecial = when {
+            nextBold < 0 -> nextCode
+            nextCode < 0 -> nextBold
+            else -> minOf(nextBold, nextCode)
+        }
+        if (nextSpecial < 0) {
+            append(raw, i, len)
+            break
+        }
+        if (nextSpecial > i) {
+            append(raw, i, nextSpecial)
+            i = nextSpecial
+        }
+        if (raw[i] == '*') {
+            val end = raw.indexOf("**", i + 2)
+            if (end > i + 2) {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = strongColor)) {
+                    append(raw, i + 2, end)
                 }
+                i = end + 2
+            } else {
+                append("**")
+                i += 2
             }
-            raw[i] == '`' -> {
-                val end = raw.indexOf('`', i + 1)
-                if (end > i + 1) {
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = strongColor)) {
-                        append(raw.substring(i + 1, end))
-                    }
-                    i = end + 1
-                } else {
-                    append('`')
-                    i++
+        } else {
+            val end = raw.indexOf('`', i + 1)
+            if (end > i + 1) {
+                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = strongColor)) {
+                    append(raw, i + 1, end)
                 }
-            }
-            else -> {
-                append(raw[i])
+                i = end + 1
+            } else {
+                append('`')
                 i++
             }
         }
@@ -2081,7 +2143,6 @@ private fun AssistantVoiceBubble(
     }
 
     val totalMs = player.durationMs
-    val progress = if (totalMs > 0) (player.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) else 0f
     val waveform = remember(file.localId) {
         val seed = file.localId.hashCode()
         List(28) { idx ->
@@ -2091,13 +2152,6 @@ private fun AssistantVoiceBubble(
     }
     val activeColor = palette.accent
     val inactiveColor = palette.inkFaint.copy(alpha = 0.40f)
-    val durationLabel = when {
-        player.isPlaying || player.positionMs > 0 ->
-            if (totalMs > 0) "${formatVoiceMs(player.positionMs)} / ${formatVoiceMs(totalMs)}"
-            else formatVoiceMs(player.positionMs)
-        totalMs > 0 -> formatVoiceMs(totalMs)
-        else -> "Vocale"
-    }
 
     val bubbleShape = RoundedCornerShape(
         topStart = 22.dp,
@@ -2157,56 +2211,94 @@ private fun AssistantVoiceBubble(
             }
         }
 
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(26.dp)
-            ) {
-                val count = waveform.size
-                val step = size.width / count.toFloat()
-                val barWidth = (step * 0.52f).coerceIn(2.dp.toPx(), 3.4.dp.toPx())
-                val centerY = size.height / 2f
-                waveform.forEachIndexed { index, amp ->
-                    val barProgress = (index + 0.5f) / count.toFloat()
-                    val x = index * step + step / 2f
-                    val halfH = (size.height * amp * 0.44f).coerceAtLeast(2.dp.toPx())
-                    drawLine(
-                        color = if (barProgress <= progress) activeColor else inactiveColor,
-                        start = Offset(x, centerY - halfH),
-                        end = Offset(x, centerY + halfH),
-                        strokeWidth = barWidth,
-                        cap = StrokeCap.Round
-                    )
-                }
-                val dotX = (size.width * progress).coerceIn(4.dp.toPx(), size.width - 4.dp.toPx())
-                drawCircle(
-                    color = activeColor,
-                    radius = 4.2.dp.toPx(),
-                    center = Offset(dotX, centerY)
-                )
-            }
+        VoiceBubbleProgress(
+            waveform = waveform,
+            positionMs = { player.positionMs },
+            totalMs = totalMs,
+            isPlaying = { player.isPlaying },
+            activeColor = activeColor,
+            inactiveColor = inactiveColor,
+            mutedInk = palette.inkMuted,
+            onOpenDetails = onOpenDetails,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = durationLabel,
-                    style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
-                    color = palette.inkMuted
-                )
-                Text(
-                    text = "Apri",
-                    style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-                    color = activeColor,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(role = Role.Button, onClick = onOpenDetails)
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
+@Composable
+private fun VoiceBubbleProgress(
+    waveform: List<Float>,
+    positionMs: () -> Int,
+    totalMs: Int,
+    isPlaying: () -> Boolean,
+    activeColor: Color,
+    inactiveColor: Color,
+    mutedInk: Color,
+    onOpenDetails: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentMs = positionMs()
+    val progress = if (totalMs > 0) (currentMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val durationLabel = when {
+        isPlaying() || currentMs > 0 ->
+            if (totalMs > 0) "${formatVoiceMs(currentMs)} / ${formatVoiceMs(totalMs)}"
+            else formatVoiceMs(currentMs)
+        totalMs > 0 -> formatVoiceMs(totalMs)
+        else -> "Vocale"
+    }
+
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+        ) {
+            val count = waveform.size
+            val step = size.width / count.toFloat()
+            val barWidth = (step * 0.52f).coerceIn(2.dp.toPx(), 3.4.dp.toPx())
+            val centerY = size.height / 2f
+            val minHalf = 2.dp.toPx()
+            val dotPad = 4.dp.toPx()
+            val dotRadius = 4.2.dp.toPx()
+            waveform.forEachIndexed { index, amp ->
+                val barProgress = (index + 0.5f) / count.toFloat()
+                val x = index * step + step / 2f
+                val halfH = (size.height * amp * 0.44f).coerceAtLeast(minHalf)
+                drawLine(
+                    color = if (barProgress <= progress) activeColor else inactiveColor,
+                    start = Offset(x, centerY - halfH),
+                    end = Offset(x, centerY + halfH),
+                    strokeWidth = barWidth,
+                    cap = StrokeCap.Round
                 )
             }
+            val dotX = (size.width * progress).coerceIn(dotPad, (size.width - dotPad).coerceAtLeast(dotPad))
+            drawCircle(
+                color = activeColor,
+                radius = dotRadius,
+                center = Offset(dotX, centerY)
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = durationLabel,
+                style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                color = mutedInk
+            )
+            Text(
+                text = "Apri",
+                style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                color = activeColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(role = Role.Button, onClick = onOpenDetails)
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            )
         }
     }
 }

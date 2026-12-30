@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -287,7 +288,7 @@ fun AilaSegmentedTabs(
                     .width(segmentWidth)
                     .height(rowHeight)
                     .then(
-                        if (AppTheme.isGlass) Modifier.shadow(3.dp, RoundedCornerShape(percent = 50))
+                        if (AppTheme.isGlass && !AppTheme.liteEffects) Modifier.shadow(3.dp, RoundedCornerShape(percent = 50))
                         else Modifier
                     )
                     .clip(RoundedCornerShape(percent = 50))
@@ -365,12 +366,12 @@ fun AilaSlidingChipRow(
 
     val target = chipBounds.getOrNull(selectedIndex)?.takeIf { it != Rect.Zero }
     val indicatorSpec = ailaSpatialSpring<Dp>()
-    val animatedLeft by animateDpAsState(
+    val animatedLeft = animateDpAsState(
         targetValue = target?.let { with(density) { it.left.toDp() } } ?: 0.dp,
         animationSpec = indicatorSpec,
         label = "chipRowIndicatorX"
     )
-    val animatedWidth by animateDpAsState(
+    val animatedWidth = animateDpAsState(
         targetValue = target?.let { with(density) { it.width.toDp() } } ?: 0.dp,
         animationSpec = indicatorSpec,
         label = "chipRowIndicatorWidth"
@@ -395,10 +396,10 @@ fun AilaSlidingChipRow(
         if (target != null) {
             Box(
                 modifier = Modifier
-                    .ailaAnimatedBar(left = { animatedLeft }, width = { animatedWidth }, top = with(density) { target.top.toDp() })
+                    .ailaAnimatedBar(left = { animatedLeft.value }, width = { animatedWidth.value }, top = with(density) { target.top.toDp() })
                     .height(with(density) { target.height.toDp() })
                     .then(
-                        if (AppTheme.isGlass) Modifier.shadow(3.dp, RoundedCornerShape(percent = 50))
+                        if (AppTheme.isGlass && !AppTheme.liteEffects) Modifier.shadow(3.dp, RoundedCornerShape(percent = 50))
                         else Modifier
                     )
                     .clip(RoundedCornerShape(percent = 50))
@@ -587,7 +588,6 @@ fun AilaPrimaryButton(
     icon: (@Composable (Color) -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val shape = ailaMorphShape(interactionSource)
     Box(
         modifier = modifier
             .then(if (fillMaxWidth) Modifier.fillMaxWidth() else Modifier)
@@ -595,7 +595,7 @@ fun AilaPrimaryButton(
             // 3 proposte": la pagina delle proposte si apre dal pulsante).
             .ailaTransformOrigin(24.dp)
             .ailaButtonMinHeight(large, compact)
-            .clip(shape)
+            .ailaMorphClip(interactionSource)
             .then(
                 if (enabled) Modifier.background(AppTheme.PrimaryGradient)
                 else Modifier.background(AppTheme.TintSlate)
@@ -603,7 +603,7 @@ fun AilaPrimaryButton(
             .clickable(interactionSource = interactionSource, indication = null, enabled = enabled) { onClick() }
             .then(
                 // Glass: la velatura di vetro che si accende dal punto del tocco. Expressive: il
-                // feedback e' la forma che si deforma (ailaMorphShape), niente velo.
+                // feedback e' la forma che si deforma (ailaMorphClip), niente velo.
                 if (AppTheme.isGlass) Modifier.ailaGlassOverlay(interactionSource, enabled = enabled, tint = Color.White)
                 else Modifier
             )
@@ -650,16 +650,20 @@ fun ailaMorphShape(interactionSource: MutableInteractionSource, pressedPercent: 
  * Come [ailaMorphShape] ma ritaglia nel livello grafico: la forma che si schiaccia e ritorna
  * tonda si legge solo nella fase di disegno, quindi il pulsante non si ricompone a ogni
  * fotogramma dell'animazione (era uno dei micro-scatti al tocco dei pulsanti della Home). A
- * riposo e' sempre un cerchio pieno: la molla che rimbalza viene tagliata al 50%.
+ * riposo e' sempre un cerchio pieno (o [restPercent]): la molla che rimbalza viene tagliata al 50%.
  */
 @Composable
-fun Modifier.ailaMorphClip(interactionSource: MutableInteractionSource, pressedPercent: Int = 22): Modifier {
+fun Modifier.ailaMorphClip(
+    interactionSource: MutableInteractionSource,
+    pressedPercent: Int = 22,
+    restPercent: Float = 50f
+): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
-    val percent = remember { Animatable(50f) }
-    val squash = pressed && !AppTheme.isGlass && !AppTheme.isNothing
-    LaunchedEffect(squash) {
+    val percent = remember(restPercent) { Animatable(restPercent) }
+    val squash = pressed && !AppTheme.isGlass && !AppTheme.isNothing && !AppTheme.liteEffects && !AppTheme.reduceMotion
+    LaunchedEffect(squash, restPercent) {
         if (squash) percent.animateTo(pressedPercent.toFloat(), spring(stiffness = 1400f))
-        else percent.animateTo(50f, spring(dampingRatio = 0.5f, stiffness = 600f))
+        else percent.animateTo(restPercent, spring(dampingRatio = 0.5f, stiffness = 600f))
     }
     return graphicsLayer {
         val corner = size.minDimension * percent.value.coerceIn(0f, 50f) / 100f
@@ -1339,18 +1343,18 @@ fun AilaSwitch(
     val leadingSpec = spring<Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 300f)
     val trailingSpec = spring<Dp>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 35f)
 
-    val leftEdge by animateDpAsState(
+    val leftEdge = animateDpAsState(
         targetValue = targetLeft,
         animationSpec = if (checked) trailingSpec else leadingSpec,
         label = "ailaSwitchLeftEdge"
     )
-    val rightEdge by animateDpAsState(
+    val rightEdge = animateDpAsState(
         targetValue = targetRight,
         animationSpec = if (checked) leadingSpec else trailingSpec,
         label = "ailaSwitchRightEdge"
     )
 
-    val trackColor by animateColorAsState(
+    val trackColor = animateColorAsState(
         targetValue = when {
             !enabled -> AppTheme.TintSlate
             checked -> AppTheme.PrimaryBlue
@@ -1364,7 +1368,7 @@ fun AilaSwitch(
         modifier = modifier
             .size(width = SwitchWidth, height = SwitchHeight)
             .clip(RoundedCornerShape(50))
-            .background(trackColor)
+            .drawBehind { drawRect(trackColor.value) }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -1373,9 +1377,16 @@ fun AilaSwitch(
     ) {
         Box(
             modifier = Modifier
-                .ailaAnimatedBar(left = { leftEdge }, width = { (rightEdge - leftEdge).coerceAtLeast(4.dp) }, top = SwitchPadding)
+                .ailaAnimatedBar(
+                    left = { leftEdge.value },
+                    width = { (rightEdge.value - leftEdge.value).coerceAtLeast(4.dp) },
+                    top = SwitchPadding
+                )
                 .height(SwitchThumbSize)
-                .shadow(elevation = 1.5.dp, shape = RoundedCornerShape(50), clip = false)
+                .then(
+                    if (AppTheme.liteEffects) Modifier
+                    else Modifier.shadow(elevation = 1.5.dp, shape = RoundedCornerShape(50), clip = false)
+                )
                 .clip(RoundedCornerShape(50))
                 .background(Color.White)
         )
@@ -1401,18 +1412,8 @@ fun AilaFab(
     icon: @Composable (Color) -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
     val glass = AppTheme.isGlass
-    val corner by animateFloatAsState(
-        targetValue = when {
-            AppTheme.isNothing || glass -> 50f
-            pressed -> 20f
-            else -> 30f
-        },
-        animationSpec = if (pressed) spring(stiffness = 1400f) else spring(dampingRatio = 0.5f, stiffness = 600f),
-        label = "fabCorner"
-    )
-    val shape = RoundedCornerShape(percent = corner.toInt())
+    val shadowShape = if (AppTheme.isNothing || glass) CircleShape else RoundedCornerShape(percent = 30)
     val ink = if (AppTheme.isNothing || glass) AppTheme.OnPrimaryButton else AppTheme.TintBlueInk
     Box(
         modifier = modifier
@@ -1420,8 +1421,19 @@ fun AilaFab(
             // Material: il foglio "Nuova proposta" nasce da qui e ci rientra (container transform).
             .then(if (glass && !transformInGlass) Modifier else Modifier.ailaTransformOrigin(17.dp, buttonColor = AppTheme.TintBlue))
             .then(if (glass) Modifier.ailaPressScale(interactionSource, 0.9f) else Modifier)
-            .shadow(if (AppTheme.isNothing) 0.dp else if (glass) 8.dp else 6.dp, shape, ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.18f))
-            .clip(shape)
+            .then(
+                if (AppTheme.isNothing || AppTheme.liteEffects) Modifier
+                else Modifier.shadow(
+                    if (glass) 8.dp else 6.dp,
+                    shadowShape,
+                    ambientColor = Color.Black.copy(alpha = 0.12f),
+                    spotColor = Color.Black.copy(alpha = 0.18f)
+                )
+            )
+            .then(
+                if (AppTheme.isNothing || glass) Modifier.clip(CircleShape)
+                else Modifier.ailaMorphClip(interactionSource, pressedPercent = 20, restPercent = 30f)
+            )
             .background(if (AppTheme.isNothing || glass) AppTheme.PrimaryGradient else SolidColor(AppTheme.TintBlue))
             .clickable(interactionSource = interactionSource, indication = null) { onClick() }
             .semantics {

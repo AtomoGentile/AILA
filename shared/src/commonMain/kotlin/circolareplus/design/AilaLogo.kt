@@ -13,6 +13,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -21,6 +22,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -50,11 +53,6 @@ import androidx.compose.ui.unit.dp
  * **Perché non si usa il PNG.** `aila_logo.png` è un'immagine senza canale alpha: si porta dietro
  * il proprio fondo blu notte e a 24dp si impasta. Il segno vettoriale è nitido a ogni misura e ha lo
  * sfondo trasparente.
- *
- * Vincolo tecnico rispettato, lo stesso annotato in [AppIcons]: niente `drawArc`/`addArc`/
- * `drawRoundRect`, che su Android in KMP crashano con ClassNotFoundException SkiaBackedPath.
- * I banchi arrotondati sono Path fatti di bezier cubiche, l'alone della scintilla è un `drawRect`
- * con gradiente radiale, gli angoli tondi del riquadro vengono da `clip(RoundedCornerShape)`.
  */
 
 /** Proporzioni del marchio nel riquadro unitario (0..1). */
@@ -97,24 +95,6 @@ private val MarkLine = Color(0xFFB4C6FF)
 private val MarkSparkBottom = Color(0xFFDCE5FF)
 private val MarkHalo = Color(0xFFC9B8FF)
 
-/** Rettangolo ad angoli tondi come Path di bezier cubiche: sostituto sicuro di drawRoundRect. */
-private fun markRoundRectPath(left: Float, top: Float, w: Float, h: Float, r: Float): Path =
-    Path().apply {
-        val k = r * 0.5523f
-        val right = left + w
-        val bottom = top + h
-        moveTo(left + r, top)
-        lineTo(right - r, top)
-        cubicTo(right - r + k, top, right, top + r - k, right, top + r)
-        lineTo(right, bottom - r)
-        cubicTo(right, bottom - r + k, right - r + k, bottom, right - r, bottom)
-        lineTo(left + r, bottom)
-        cubicTo(left + r - k, bottom, left, bottom - r + k, left, bottom - r)
-        lineTo(left, top + r)
-        cubicTo(left, top + r - k, left + r - k, top, left + r, top)
-        close()
-    }
-
 /** Scintilla a quattro punte: quattro bezier quadratiche con i fianchi rientranti. */
 private fun markSparklePath(cx: Float, cy: Float, rx: Float, ry: Float): Path = Path().apply {
     val ix = rx * 0.17f
@@ -145,9 +125,80 @@ fun AilaGlyph(
     simplified: Boolean = size < SmallMarkThreshold
 ) {
     val g = if (simplified) SmallMark else FullMark
-    Canvas(modifier = modifier.size(size)) {
-        drawAilaMark(g, brush, sparkleColor, build = null)
-    }
+    Spacer(
+        modifier = modifier
+            .size(size)
+            .drawWithCache {
+                val s = this.size.width
+                val deskBrush = brush ?: Brush.linearGradient(
+                    listOf(MarkDeskStart, MarkDeskEnd),
+                    start = Offset(0f, s),
+                    end = Offset(s, 0f)
+                )
+                val lineColor = MarkLine.copy(alpha = g.lineAlpha)
+                val lineStroke = g.lineW * s
+                val spark = Offset(g.sparkX * s, g.sparkY * s)
+                val rows = g.rows.map { (y, alpha) ->
+                    g.deskXs.map { x -> Offset(x * s, y * s) } to alpha
+                }
+                val levels = listOf(listOf(spark)) + rows.map { it.first }
+                val lines = buildList {
+                    for (i in 0 until levels.size - 1) {
+                        for (a in levels[i]) for (b in levels[i + 1]) {
+                            add(a to b)
+                        }
+                    }
+                }
+                val deskW = g.deskW * s
+                val deskH = g.deskH * s
+                val deskSize = Size(deskW, deskH)
+                val deskCorner = CornerRadius(g.deskR * s)
+                val haloR = g.halo * s
+                val haloTopLeft = Offset(spark.x - haloR, spark.y - haloR)
+                val haloSize = Size(haloR * 2f, haloR * 2f)
+                val haloBrush = Brush.radialGradient(
+                    listOf(MarkHalo.copy(alpha = 0.55f), MarkHalo.copy(alpha = 0f)),
+                    center = spark,
+                    radius = haloR.coerceAtLeast(1f)
+                )
+                val sparkRx = g.sparkRx * s
+                val sparkRy = g.sparkRy * s
+                val sparklePath = markSparklePath(spark.x, spark.y, sparkRx, sparkRy)
+                val sparkBrush = Brush.verticalGradient(
+                    listOf(sparkleColor, MarkSparkBottom),
+                    startY = spark.y - sparkRy,
+                    endY = spark.y + sparkRy
+                )
+                onDrawBehind {
+                    for ((a, b) in lines) {
+                        drawLine(
+                            color = lineColor,
+                            start = a,
+                            end = b,
+                            strokeWidth = lineStroke,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                    for ((centers, alpha) in rows) {
+                        for (c in centers) {
+                            drawRoundRect(
+                                brush = deskBrush,
+                                topLeft = Offset(c.x - deskW / 2f, c.y - deskH / 2f),
+                                size = deskSize,
+                                cornerRadius = deskCorner,
+                                alpha = alpha
+                            )
+                        }
+                    }
+                    drawRect(
+                        brush = haloBrush,
+                        topLeft = haloTopLeft,
+                        size = haloSize
+                    )
+                    drawPath(path = sparklePath, brush = sparkBrush)
+                }
+            }
+    )
 }
 
 /** Quanto dura la costruzione animata del segno, in secondi: l'ultima a finire è la scintilla. */
@@ -219,28 +270,33 @@ private fun DrawScope.drawAilaMark(g: AilaMarkGeometry, brush: Brush?, sparkleCo
 
     // 2. I banchi: le file più lontane dalla cattedra sfumano un poco. Nella costruzione salgono
     //    dal basso crescendo, uno alla volta, con un piccolo rimbalzo.
+    val deskW = px(g.deskW)
+    val deskH = px(g.deskH)
+    val deskSize = Size(deskW, deskH)
+    val deskCorner = CornerRadius(px(g.deskR))
     var deskIndex = 0
     g.rows.forEachIndexed { r, (_, alpha) ->
         for (c in rows[r]) {
             val p = easeOutBack(phase(deskIndex * 0.06f, 0.55f))
             deskIndex++
             if (p <= 0f) continue
-            val deskPath = markRoundRectPath(
-                c.x - px(g.deskW) / 2f, c.y - px(g.deskH) / 2f,
-                px(g.deskW), px(g.deskH), px(g.deskR)
-            )
             val grow = 0.3f + 0.7f * p
             withTransform({
                 translate(top = (1f - p) * px(0.18f))
                 scale(grow, grow, pivot = c)
             }) {
-                drawPath(path = deskPath, brush = deskBrush, alpha = alpha * (p * 1.5f).coerceIn(0f, 1f))
+                drawRoundRect(
+                    brush = deskBrush,
+                    topLeft = Offset(c.x - deskW / 2f, c.y - deskH / 2f),
+                    size = deskSize,
+                    cornerRadius = deskCorner,
+                    alpha = alpha * (p * 1.5f).coerceIn(0f, 1f)
+                )
             }
         }
     }
 
-    // 3. L'alone e la scintilla. L'alone è un drawRect con gradiente radiale che si spegne
-    //    entro il raggio: niente drawCircle/drawArc, per lo stesso vincolo di sopra.
+    // 3. L'alone e la scintilla.
     val haloIn = easeOutCubic(phase(0.65f, 0.9f))
     if (haloIn > 0f) {
         val haloR = px(g.halo) * (0.2f + 0.8f * haloIn)
@@ -286,9 +342,13 @@ val AilaAssistantViolet get() = if (AppTheme.isNothing) AppTheme.TextDark else C
 val AilaAssistantBlue get() = if (AppTheme.isNothing) AppTheme.TextDark else Color(0xFF3B82F6)
 val AilaAssistantTeal get() = if (AppTheme.isNothing) AppTheme.TextDark else Color(0xFF14B8A6)
 
-val AilaAssistantBrush: Brush get() = if (AppTheme.isNothing) androidx.compose.ui.graphics.SolidColor(AppTheme.PrimaryBlue) else Brush.linearGradient(
-    listOf(AilaAssistantViolet, AilaAssistantBlue, AilaAssistantBlue, AilaAssistantTeal)
+private val AilaAssistantGradientBrush = Brush.linearGradient(
+    listOf(Color(0xFF8B5CF6), Color(0xFF3B82F6), Color(0xFF3B82F6), Color(0xFF14B8A6))
 )
+
+val AilaAssistantBrush: Brush
+    get() = if (AppTheme.isNothing) androidx.compose.ui.graphics.SolidColor(AppTheme.PrimaryBlue)
+    else AilaAssistantGradientBrush
 
 /** Altezze delle quattro barre in frazione del lato: e' questa sequenza a fare l'onda. */
 private val AssistantBarHeights = floatArrayOf(0.50f, 0.92f, 0.34f, 0.64f)
@@ -302,10 +362,8 @@ private val AssistantBarHeights = floatArrayOf(0.50f, 0.92f, 0.34f, 0.64f)
  * "ti ascolta e ti risponde" invece di ripetere il logo dell'app con un pallino sopra. Serve
  * proprio a distinguere a colpo d'occhio "questo l'ha fatto AILA Assistant" da "questa e' AILA".
  *
- * Come [AilaGlyph] e' geometria e non un'immagine: nitido a ogni misura, fondo trasparente, e
- * senza `drawRoundRect`/`drawArc` — che su Android in KMP crashano con ClassNotFoundException
- * SkiaBackedPath. Ogni barra e' una linea con i capi arrotondati, che da' esattamente la stessa
- * pillola del logo originale.
+ * Come [AilaGlyph] e' geometria e non un'immagine: nitido a ogni misura, fondo trasparente.
+ * Ogni barra e' una linea con i capi arrotondati, che da' esattamente la stessa pillola del logo originale.
  *
  * @param brush il riempimento delle barre. Il default e' [AilaAssistantBrush] (la variante a
  *   colori); su fondi colorati si passa `SolidColor(...)` per la monocromatica.
@@ -435,6 +493,22 @@ fun AilaAssistantWave(
     }
 }
 
+private val LogoTileGradient = Brush.linearGradient(
+    listOf(
+        Color(0xFF16204A),
+        Color(0xFF1E2E6B),
+        Color(0xFF3B2E86)
+    )
+)
+
+private val LogoTileHighlight = Brush.radialGradient(
+    colors = listOf(Color(0x33FFFFFF), Color(0x00FFFFFF)),
+    center = Offset(0f, 0f),
+    radius = 220f
+)
+
+private val LogoTileShape = RoundedCornerShape(percent = 27)
+
 /**
  * Il marchio dentro il riquadro ad angoli tondi, cioè l'aspetto dell'icona dell'app.
  *
@@ -451,29 +525,15 @@ fun AilaLogoTile(
         Box(
             modifier = Modifier
                 .size(size)
-                .clip(RoundedCornerShape(percent = 27))
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            Color(0xFF16204A),
-                            Color(0xFF1E2E6B),
-                            Color(0xFF3B2E86)
-                        )
-                    )
-                ),
+                .clip(LogoTileShape)
+                .background(LogoTileGradient),
             contentAlignment = Alignment.Center
         ) {
             // Riflesso in alto a sinistra: dà volume al riquadro, come nell'icona vera.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(Color(0x33FFFFFF), Color(0x00FFFFFF)),
-                            center = Offset(0f, 0f),
-                            radius = 220f
-                        )
-                    )
+                    .background(LogoTileHighlight)
             )
             // Il marchio completo (due file di banchi) appena il riquadro e' abbastanza grande:
             // la soglia automatica guardava la misura del segno (62% del riquadro), quindi anche
@@ -487,20 +547,24 @@ fun AilaLogoTile(
         return
     }
 
+    val primary = AppTheme.PrimaryBlue
+    val secondary = AppTheme.SecondaryIndigo
+    val glowBrush = remember(primary, secondary) {
+        Brush.radialGradient(
+            listOf(
+                primary.copy(alpha = 0.22f),
+                secondary.copy(alpha = 0.10f),
+                Color(0x00000000)
+            )
+        )
+    }
+
     Box(modifier = modifier.size(size * 1.9f), contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
                 .size(size * 1.9f)
                 .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        listOf(
-                            AppTheme.PrimaryBlue.copy(alpha = 0.22f),
-                            AppTheme.SecondaryIndigo.copy(alpha = 0.10f),
-                            Color(0x00000000)
-                        )
-                    )
-                )
+                .background(glowBrush)
         )
         tile()
     }

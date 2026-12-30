@@ -310,17 +310,24 @@ internal fun AssistantMenuGlyph(
     color: Color,
     openProgress: () -> Float = { 0f }
 ) {
-    Canvas(modifier) {
-        val p = openProgress().coerceIn(0f, 1f)
-        val stroke = (size.minDimension * 0.10f).coerceAtLeast(1.8.dp.toPx())
-        // As the history drawer opens, the two bars subtly offset and compact toward the drawer edge.
-        val topStart = size.width * (0.14f + 0.06f * p)
-        val topEnd = size.width * (0.86f - 0.10f * p)
-        val bottomStart = size.width * (0.14f + 0.06f * p)
-        val bottomEnd = size.width * (0.86f - 0.26f * p)
-        drawLine(color, Offset(topStart, size.height * 0.36f), Offset(topEnd, size.height * 0.36f), stroke, StrokeCap.Round)
-        drawLine(color, Offset(bottomStart, size.height * 0.64f), Offset(bottomEnd, size.height * 0.64f), stroke, StrokeCap.Round)
-    }
+    Spacer(
+        modifier.drawWithCache {
+            val stroke = (size.minDimension * 0.10f).coerceAtLeast(1.8.dp.toPx())
+            val yTop = size.height * 0.36f
+            val yBottom = size.height * 0.64f
+            val w = size.width
+            onDrawBehind {
+                val p = openProgress().coerceIn(0f, 1f)
+                // As the history drawer opens, the two bars subtly offset and compact toward the drawer edge.
+                val topStart = w * (0.14f + 0.06f * p)
+                val topEnd = w * (0.86f - 0.10f * p)
+                val bottomStart = w * (0.14f + 0.06f * p)
+                val bottomEnd = w * (0.86f - 0.26f * p)
+                drawLine(color, Offset(topStart, yTop), Offset(topEnd, yTop), stroke, StrokeCap.Round)
+                drawLine(color, Offset(bottomStart, yBottom), Offset(bottomEnd, yBottom), stroke, StrokeCap.Round)
+            }
+        }
+    )
 }
 
 @Composable
@@ -330,84 +337,108 @@ internal fun AssistantGhostGlyph(
     filled: Boolean = false,
     eyeCutoutColor: Color = Color.White
 ) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = (w * 0.09f).coerceAtLeast(1.6.dp.toPx())
-        val body = Path().apply {
-            moveTo(w * 0.20f, h * 0.80f)
-            lineTo(w * 0.20f, h * 0.45f)
-            cubicTo(w * 0.20f, h * 0.14f, w * 0.80f, h * 0.14f, w * 0.80f, h * 0.45f)
-            lineTo(w * 0.80f, h * 0.80f)
-            quadraticTo(w * 0.70f, h * 0.88f, w * 0.62f, h * 0.79f)
-            quadraticTo(w * 0.50f, h * 0.88f, w * 0.38f, h * 0.79f)
-            quadraticTo(w * 0.30f, h * 0.88f, w * 0.20f, h * 0.80f)
-            close()
+    Spacer(
+        modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val stroke = Stroke(width = (w * 0.09f).coerceAtLeast(1.6.dp.toPx()), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val body = Path().apply {
+                moveTo(w * 0.20f, h * 0.80f)
+                lineTo(w * 0.20f, h * 0.45f)
+                cubicTo(w * 0.20f, h * 0.14f, w * 0.80f, h * 0.14f, w * 0.80f, h * 0.45f)
+                lineTo(w * 0.80f, h * 0.80f)
+                quadraticTo(w * 0.70f, h * 0.88f, w * 0.62f, h * 0.79f)
+                quadraticTo(w * 0.50f, h * 0.88f, w * 0.38f, h * 0.79f)
+                quadraticTo(w * 0.30f, h * 0.88f, w * 0.20f, h * 0.80f)
+                close()
+            }
+            val eyeColor = if (filled) eyeCutoutColor else color
+            val eyeR = w * 0.055f
+            val leftEye = Offset(w * 0.40f, h * 0.48f)
+            val rightEye = Offset(w * 0.60f, h * 0.48f)
+            onDrawBehind {
+                if (filled) drawPath(body, color) else drawPath(body, color, style = stroke)
+                drawCircle(eyeColor, radius = eyeR, center = leftEye)
+                drawCircle(eyeColor, radius = eyeR, center = rightEye)
+            }
         }
-        if (filled) drawPath(body, color)
-        else drawPath(body, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        val eyeColor = if (filled) eyeCutoutColor else color
-        val eyeR = w * 0.055f
-        drawCircle(eyeColor, radius = eyeR, center = Offset(w * 0.40f, h * 0.48f))
-        drawCircle(eyeColor, radius = eyeR, center = Offset(w * 0.60f, h * 0.48f))
-    }
+    )
 }
 
 @Composable
 internal fun AssistantPinGlyph(modifier: Modifier = Modifier.size(16.dp), color: Color, filled: Boolean = false) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = (w * 0.10f).coerceAtLeast(1.4.dp.toPx())
-        val head = Path().apply {
-            moveTo(w * 0.46f, h * 0.16f)
-            lineTo(w * 0.84f, h * 0.54f)
-            lineTo(w * 0.68f, h * 0.62f)
-            lineTo(w * 0.54f, h * 0.76f)
-            lineTo(w * 0.24f, h * 0.46f)
-            lineTo(w * 0.38f, h * 0.32f)
-            close()
+    Spacer(
+        modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val strokeWidth = (w * 0.10f).coerceAtLeast(1.4.dp.toPx())
+            val stroke = Stroke(strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val head = Path().apply {
+                moveTo(w * 0.46f, h * 0.16f)
+                lineTo(w * 0.84f, h * 0.54f)
+                lineTo(w * 0.68f, h * 0.62f)
+                lineTo(w * 0.54f, h * 0.76f)
+                lineTo(w * 0.24f, h * 0.46f)
+                lineTo(w * 0.38f, h * 0.32f)
+                close()
+            }
+            val stemStart = Offset(w * 0.38f, h * 0.62f)
+            val stemEnd = Offset(w * 0.16f, h * 0.84f)
+            onDrawBehind {
+                if (filled) drawPath(head, color) else drawPath(head, color, style = stroke)
+                drawLine(color, stemStart, stemEnd, strokeWidth, StrokeCap.Round)
+            }
         }
-        if (filled) drawPath(head, color)
-        else drawPath(head, color, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawLine(color, Offset(w * 0.38f, h * 0.62f), Offset(w * 0.16f, h * 0.84f), stroke, StrokeCap.Round)
-    }
+    )
 }
 
 @Composable
 internal fun AssistantCopyGlyph(modifier: Modifier = Modifier.size(19.dp), color: Color) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = (w * 0.095f).coerceAtLeast(1.5.dp.toPx())
-        val front = Path().apply {
-            moveTo(w * 0.34f, h * 0.34f)
-            lineTo(w * 0.82f, h * 0.34f)
-            lineTo(w * 0.82f, h * 0.86f)
-            lineTo(w * 0.34f, h * 0.86f)
-            close()
+    Spacer(
+        modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val strokeWidth = (w * 0.095f).coerceAtLeast(1.5.dp.toPx())
+            val frontStroke = Stroke(strokeWidth, join = StrokeJoin.Round)
+            val backStroke = Stroke(strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val front = Path().apply {
+                moveTo(w * 0.34f, h * 0.34f)
+                lineTo(w * 0.82f, h * 0.34f)
+                lineTo(w * 0.82f, h * 0.86f)
+                lineTo(w * 0.34f, h * 0.86f)
+                close()
+            }
+            val back = Path().apply {
+                moveTo(w * 0.24f, h * 0.66f)
+                lineTo(w * 0.18f, h * 0.66f)
+                lineTo(w * 0.18f, h * 0.16f)
+                lineTo(w * 0.66f, h * 0.16f)
+                lineTo(w * 0.66f, h * 0.24f)
+            }
+            onDrawBehind {
+                drawPath(front, color, style = frontStroke)
+                drawPath(back, color, style = backStroke)
+            }
         }
-        drawPath(front, color, style = Stroke(stroke, join = StrokeJoin.Round))
-        val back = Path().apply {
-            moveTo(w * 0.24f, h * 0.66f)
-            lineTo(w * 0.18f, h * 0.66f)
-            lineTo(w * 0.18f, h * 0.16f)
-            lineTo(w * 0.66f, h * 0.16f)
-            lineTo(w * 0.66f, h * 0.24f)
-        }
-        drawPath(back, color, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
+    )
 }
 
 @Composable
 internal fun AssistantOverflowGlyph(modifier: Modifier = Modifier.size(20.dp), color: Color) {
-    Canvas(modifier) {
-        val r = (size.minDimension * 0.085f).coerceAtLeast(1.6.dp.toPx())
-        val cx = size.width / 2f
-        drawCircle(color, r, Offset(cx, size.height * 0.24f))
-        drawCircle(color, r, Offset(cx, size.height * 0.50f))
-        drawCircle(color, r, Offset(cx, size.height * 0.76f))
-    }
+    Spacer(
+        modifier.drawWithCache {
+            val r = (size.minDimension * 0.085f).coerceAtLeast(1.6.dp.toPx())
+            val cx = size.width / 2f
+            val c1 = Offset(cx, size.height * 0.24f)
+            val c2 = Offset(cx, size.height * 0.50f)
+            val c3 = Offset(cx, size.height * 0.76f)
+            onDrawBehind {
+                drawCircle(color, r, c1)
+                drawCircle(color, r, c2)
+                drawCircle(color, r, c3)
+            }
+        }
+    )
 }
 
 /**
@@ -491,56 +522,77 @@ internal fun AssistantChevronGlyph(
     color: Color,
     pointUp: Boolean = false
 ) {
-    Canvas(modifier) {
-        val stroke = (size.minDimension * 0.13f).coerceAtLeast(1.5.dp.toPx())
-        val topY = if (pointUp) size.height * 0.64f else size.height * 0.36f
-        val tipY = if (pointUp) size.height * 0.34f else size.height * 0.66f
-        val path = Path().apply {
-            moveTo(size.width * 0.22f, topY)
-            lineTo(size.width * 0.50f, tipY)
-            lineTo(size.width * 0.78f, topY)
+    Spacer(
+        modifier.drawWithCache {
+            val stroke = Stroke((size.minDimension * 0.13f).coerceAtLeast(1.5.dp.toPx()), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val topY = if (pointUp) size.height * 0.64f else size.height * 0.36f
+            val tipY = if (pointUp) size.height * 0.34f else size.height * 0.66f
+            val path = Path().apply {
+                moveTo(size.width * 0.22f, topY)
+                lineTo(size.width * 0.50f, tipY)
+                lineTo(size.width * 0.78f, topY)
+            }
+            onDrawBehind {
+                drawPath(path, color, style = stroke)
+            }
         }
-        drawPath(path, color, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
+    )
 }
 
 @Composable
 internal fun AssistantArrowLeftGlyph(modifier: Modifier = Modifier.size(21.dp), color: Color) {
-    Canvas(modifier) {
-        val stroke = (size.minDimension * 0.10f).coerceAtLeast(1.8.dp.toPx())
-        val cy = size.height / 2f
-        drawLine(color, Offset(size.width * 0.22f, cy), Offset(size.width * 0.80f, cy), stroke, StrokeCap.Round)
-        val head = Path().apply {
-            moveTo(size.width * 0.46f, size.height * 0.24f)
-            lineTo(size.width * 0.20f, cy)
-            lineTo(size.width * 0.46f, size.height * 0.76f)
+    Spacer(
+        modifier.drawWithCache {
+            val strokeWidth = (size.minDimension * 0.10f).coerceAtLeast(1.8.dp.toPx())
+            val stroke = Stroke(strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val cy = size.height / 2f
+            val start = Offset(size.width * 0.22f, cy)
+            val end = Offset(size.width * 0.80f, cy)
+            val head = Path().apply {
+                moveTo(size.width * 0.46f, size.height * 0.24f)
+                lineTo(size.width * 0.20f, cy)
+                lineTo(size.width * 0.46f, size.height * 0.76f)
+            }
+            onDrawBehind {
+                drawLine(color, start, end, strokeWidth, StrokeCap.Round)
+                drawPath(head, color, style = stroke)
+            }
         }
-        drawPath(head, color, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
+    )
 }
 
 @Composable
 internal fun AssistantMicGlyph(modifier: Modifier = Modifier.size(22.dp), color: Color) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = (w * 0.088f).coerceAtLeast(1.7.dp.toPx())
-        val cap = Path().apply {
-            moveTo(w * 0.36f, h * 0.24f)
-            cubicTo(w * 0.36f, h * 0.08f, w * 0.64f, h * 0.08f, w * 0.64f, h * 0.24f)
-            lineTo(w * 0.64f, h * 0.48f)
-            cubicTo(w * 0.64f, h * 0.64f, w * 0.36f, h * 0.64f, w * 0.36f, h * 0.48f)
-            close()
+    Spacer(
+        modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val strokeWidth = (w * 0.088f).coerceAtLeast(1.7.dp.toPx())
+            val capStroke = Stroke(strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val cradleStroke = Stroke(strokeWidth, cap = StrokeCap.Round)
+            val cap = Path().apply {
+                moveTo(w * 0.36f, h * 0.24f)
+                cubicTo(w * 0.36f, h * 0.08f, w * 0.64f, h * 0.08f, w * 0.64f, h * 0.24f)
+                lineTo(w * 0.64f, h * 0.48f)
+                cubicTo(w * 0.64f, h * 0.64f, w * 0.36f, h * 0.64f, w * 0.36f, h * 0.48f)
+                close()
+            }
+            val cradle = Path().apply {
+                moveTo(w * 0.22f, h * 0.46f)
+                cubicTo(w * 0.22f, h * 0.78f, w * 0.78f, h * 0.78f, w * 0.78f, h * 0.46f)
+            }
+            val stemStart = Offset(w * 0.50f, h * 0.71f)
+            val stemEnd = Offset(w * 0.50f, h * 0.88f)
+            val baseStart = Offset(w * 0.36f, h * 0.88f)
+            val baseEnd = Offset(w * 0.64f, h * 0.88f)
+            onDrawBehind {
+                drawPath(cap, color, style = capStroke)
+                drawPath(cradle, color, style = cradleStroke)
+                drawLine(color, stemStart, stemEnd, strokeWidth, StrokeCap.Round)
+                drawLine(color, baseStart, baseEnd, strokeWidth, StrokeCap.Round)
+            }
         }
-        drawPath(cap, color, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        val cradle = Path().apply {
-            moveTo(w * 0.22f, h * 0.46f)
-            cubicTo(w * 0.22f, h * 0.78f, w * 0.78f, h * 0.78f, w * 0.78f, h * 0.46f)
-        }
-        drawPath(cradle, color, style = Stroke(stroke, cap = StrokeCap.Round))
-        drawLine(color, Offset(w * 0.50f, h * 0.71f), Offset(w * 0.50f, h * 0.88f), stroke, StrokeCap.Round)
-        drawLine(color, Offset(w * 0.36f, h * 0.88f), Offset(w * 0.64f, h * 0.88f), stroke, StrokeCap.Round)
-    }
+    )
 }
 
 // =================================================================================================
@@ -856,7 +908,10 @@ internal fun AssistantModelPickerPopup(
                     modifier = Modifier
                         .widthIn(min = 280.dp, max = 360.dp)
                         .fillMaxWidth()
-                        .shadow(22.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black.copy(alpha = 0.45f))
+                        .then(
+                            if (AppTheme.liteEffects) Modifier
+                            else Modifier.shadow(22.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black.copy(alpha = 0.45f))
+                        )
                         .clip(RoundedCornerShape(28.dp))
                         .background(palette.elevatedBg)
                         .border(1.dp, palette.hairline, RoundedCornerShape(28.dp))
@@ -865,7 +920,10 @@ internal fun AssistantModelPickerPopup(
                             indication = null,
                             onClick = {}
                         )
-                        .animateContentSize(ailaSpatialSpring())
+                        .then(
+                            if (AppTheme.liteEffects || AppTheme.reduceMotion) Modifier
+                            else Modifier.animateContentSize(ailaSpatialSpring())
+                        )
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 10.dp)
                 ) {
@@ -1559,31 +1617,42 @@ private fun AssistantDrawerConversationRow(
     onClick: () -> Unit,
     onTogglePin: () -> Unit
 ) {
+    val lite = AppTheme.liteEffects || AppTheme.reduceMotion
+    val targetBg = if (active) palette.activeRowBg else Color.Transparent
+    val targetInk = if (active) palette.activeRowInk else palette.ink
+    val targetPinInk = if (active) palette.activeRowInk else palette.accent
     val rowInteraction = remember { MutableInteractionSource() }
     val pinInteraction = remember { MutableInteractionSource() }
-    val rowBg by animateColorAsState(
-        targetValue = if (active) palette.activeRowBg else Color.Transparent,
-        animationSpec = tween(if (AppTheme.reduceMotion) 60 else 180),
+    val rowBg = if (lite) targetBg else animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = tween(180),
         label = "drawerRowBg"
-    )
-    val rowInk by animateColorAsState(
-        targetValue = if (active) palette.activeRowInk else palette.ink,
-        animationSpec = tween(if (AppTheme.reduceMotion) 60 else 180),
+    ).value
+    val rowInk = if (lite) targetInk else animateColorAsState(
+        targetValue = targetInk,
+        animationSpec = tween(180),
         label = "drawerRowInk"
-    )
-    val pinInk by animateColorAsState(
-        targetValue = if (active) palette.activeRowInk else palette.accent,
-        animationSpec = tween(if (AppTheme.reduceMotion) 60 else 180),
+    ).value
+    val pinInk = if (lite) targetPinInk else animateColorAsState(
+        targetValue = targetPinInk,
+        animationSpec = tween(180),
         label = "drawerPinInk"
-    )
+    ).value
+    val rowPressMod = if (lite) Modifier else Modifier.assistantPressScale(rowInteraction, pressedScale = 0.97f)
+    val rowTintMod = if (lite) Modifier else Modifier.assistantPressTint(rowInteraction, palette.pillBg)
+    val pinPressMod = if (lite) Modifier else Modifier.assistantPressScale(pinInteraction, pressedScale = 0.84f)
+    val pinTintMod = if (lite) Modifier else Modifier.assistantPressTint(pinInteraction, palette.pillBg)
+    val pinClipMod = if (lite || AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(CircleShape)
+    else Modifier.ailaMorphClip(pinInteraction, pressedPercent = 28)
+
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .assistantPressScale(rowInteraction, pressedScale = 0.97f)
+            .then(rowPressMod)
             .clip(RoundedCornerShape(100.dp))
             .background(rowBg)
-            .assistantPressTint(rowInteraction, palette.pillBg)
+            .then(rowTintMod)
             .clickable(
                 interactionSource = rowInteraction,
                 indication = null,
@@ -1597,12 +1666,9 @@ private fun AssistantDrawerConversationRow(
             Box(
                 modifier = Modifier
                     .size(34.dp)
-                    .assistantPressScale(pinInteraction, pressedScale = 0.84f)
-                    .then(
-                        if (AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(CircleShape)
-                        else Modifier.ailaMorphClip(pinInteraction, pressedPercent = 28)
-                    )
-                    .assistantPressTint(pinInteraction, palette.pillBg)
+                    .then(pinPressMod)
+                    .then(pinClipMod)
+                    .then(pinTintMod)
                     .clickable(
                         interactionSource = pinInteraction,
                         indication = null,
@@ -1635,12 +1701,9 @@ private fun AssistantDrawerConversationRow(
             Box(
                 modifier = Modifier
                     .size(36.dp)
-                    .assistantPressScale(pinInteraction, pressedScale = 0.84f)
-                    .then(
-                        if (AppTheme.isGlass || AppTheme.isNothing) Modifier.clip(CircleShape)
-                        else Modifier.ailaMorphClip(pinInteraction, pressedPercent = 28)
-                    )
-                    .assistantPressTint(pinInteraction, palette.pillBg)
+                    .then(pinPressMod)
+                    .then(pinClipMod)
+                    .then(pinTintMod)
                     .clickable(
                         interactionSource = pinInteraction,
                         indication = null,
@@ -1811,21 +1874,27 @@ internal fun AssistantSearchOverlay(
             ) {
                 items(filtered, key = { it.id }) { conv ->
                     val rowInteraction = remember { MutableInteractionSource() }
-                    val title = conversationDisplayTitle(conv)
+                    val title = remember(conv) { conversationDisplayTitle(conv) }
                     val matchingSnippet = remember(conv, trimmed) {
                         if (trimmed.isEmpty() || title.contains(trimmed, ignoreCase = true)) null
                         else conv.messages.firstOrNull { it.text.contains(trimmed, ignoreCase = true) }
-                            ?.text?.replace(Regex("\\s+"), " ")?.trim()?.take(88)
+                            ?.text?.replace(WHITESPACE_REGEX, " ")?.trim()?.take(88)
+                    }
+                    val highlightedTitle = remember(title, trimmed, palette.ink) {
+                        highlightSearchMatch(title, trimmed, palette.ink)
+                    }
+                    val highlightedSnippet = remember(matchingSnippet, trimmed, palette.inkMuted) {
+                        matchingSnippet?.let { highlightSearchMatch(it, trimmed, palette.inkMuted) }
                     }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .animateItem()
-                            .assistantPressScale(rowInteraction, pressedScale = 0.97f)
+                            .then(if (AppTheme.liteEffects || AppTheme.reduceMotion) Modifier else Modifier.animateItem())
+                            .then(if (AppTheme.liteEffects || AppTheme.reduceMotion) Modifier else Modifier.assistantPressScale(rowInteraction, pressedScale = 0.97f))
                             .clip(RoundedCornerShape(18.dp))
                             .background(palette.elevatedBg)
                             .border(1.dp, palette.hairline, RoundedCornerShape(18.dp))
-                            .assistantPressTint(rowInteraction, palette.pillBg)
+                            .then(if (AppTheme.liteEffects || AppTheme.reduceMotion) Modifier else Modifier.assistantPressTint(rowInteraction, palette.pillBg))
                             .clickable(
                                 interactionSource = rowInteraction,
                                 indication = null
@@ -1836,15 +1905,15 @@ internal fun AssistantSearchOverlay(
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                text = highlightSearchMatch(title, trimmed, palette.ink),
+                                text = highlightedTitle,
                                 style = TextStyle(fontSize = 15.5.sp, lineHeight = 21.sp),
                                 color = palette.ink,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (matchingSnippet != null) {
+                            if (highlightedSnippet != null) {
                                 Text(
-                                    text = highlightSearchMatch(matchingSnippet, trimmed, palette.inkMuted),
+                                    text = highlightedSnippet,
                                     style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
                                     color = palette.inkMuted,
                                     maxLines = 1,
@@ -1860,7 +1929,7 @@ internal fun AssistantSearchOverlay(
                                 AssistantPinGlyph(Modifier.size(14.dp), color = palette.accent, filled = true)
                             }
                             Text(
-                                text = assistantCompactTimeLabel(conv.updatedAtMillis),
+                                text = remember(conv.updatedAtMillis) { assistantCompactTimeLabel(conv.updatedAtMillis) },
                                 style = TextStyle(fontSize = 13.sp),
                                 color = palette.inkFaint
                             )
@@ -1871,6 +1940,8 @@ internal fun AssistantSearchOverlay(
         }
     }
 }
+
+private val WHITESPACE_REGEX = Regex("\\s+")
 
 internal fun highlightSearchMatch(text: String, query: String, baseColor: Color): AnnotatedString {
     if (query.isBlank()) return AnnotatedString(text)
@@ -2028,16 +2099,22 @@ internal fun AssistantComposer(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(
-                    elevation = if (AppTheme.isDarkMode || AppTheme.isNothing) 8.dp else 4.dp,
-                    shape = shape,
-                    ambientColor = palette.accent.copy(alpha = 0.22f),
-                    spotColor = palette.accent.copy(alpha = 0.22f)
+                .then(
+                    if (AppTheme.liteEffects) Modifier
+                    else Modifier.shadow(
+                        elevation = if (AppTheme.isDarkMode || AppTheme.isNothing) 8.dp else 4.dp,
+                        shape = shape,
+                        ambientColor = palette.accent.copy(alpha = 0.22f),
+                        spotColor = palette.accent.copy(alpha = 0.22f)
+                    )
                 )
                 .clip(shape)
                 .background(palette.composerBg)
                 .border(if (focused) 1.5.dp else 1.dp, borderBrush, shape)
-                .animateContentSize(ailaSpatialSpring())
+                .then(
+                    if (AppTheme.liteEffects || AppTheme.reduceMotion) Modifier
+                    else Modifier.animateContentSize(ailaSpatialSpring())
+                )
                 .padding(horizontal = 8.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

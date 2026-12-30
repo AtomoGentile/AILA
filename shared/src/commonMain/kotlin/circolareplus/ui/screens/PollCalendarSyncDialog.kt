@@ -93,9 +93,9 @@ internal fun PollCalendarSyncDialog(
             AnimatedVisibility(
                 visibleState = transition,
                 modifier = Modifier.fillMaxSize(),
-                enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec())
+                enter = if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeIn(ailaFadeSpec(AilaDuration.Quick))
                     else slideInVertically(ailaMoveSpec(AilaDuration.Standard)) { it } + fadeIn(ailaFadeSpec(AilaDuration.Quick)),
-                exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                exit = if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeOut(ailaFadeSpec(AilaDuration.Quick))
                     else slideOutVertically(ailaMoveSpec(AilaDuration.Quick)) { it } + fadeOut(ailaFadeSpec(AilaDuration.Quick))
             ) {
                 Surface(
@@ -115,7 +115,7 @@ internal fun PollCalendarSyncDialog(
                         AnimatedContent(
                             targetState = loading,
                             transitionSpec = {
-                                if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
                                 else (fadeIn(ailaFadeSpec(AilaDuration.Quick)) + slideInVertically(ailaMoveSpec(AilaDuration.Quick)) { it / 24 }) togetherWith
                                     fadeOut(ailaFadeSpec(AilaDuration.Quick))
                             },
@@ -126,7 +126,7 @@ internal fun PollCalendarSyncDialog(
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { circolareplus.design.AilaCircularProgress() }
                             } else {
                                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(AppTheme.Space16), verticalArrangement = Arrangement.spacedBy(AppTheme.Space12)) {
-                                    item(key = "sync-header") {
+                                    item(key = "sync-header", contentType = "header") {
                                         Column(Modifier.animateItem()) {
                                             Text("Le date pubblicate del sondaggio aggiorneranno gli eventi già collegati. Seleziona anche le vecchie date da sostituire: quelle non selezionate resteranno presenti.", color = AppTheme.TextMuted)
                                             message?.let { Text(it, color = AppTheme.TintGreenInk) }
@@ -134,21 +134,21 @@ internal fun PollCalendarSyncDialog(
                                         }
                                     }
                                     preview?.let { data ->
-                                        item(key = "sync-dates-title") { Text("Date da riportare nel calendario", fontWeight = FontWeight.SemiBold, color = AppTheme.TextDark, modifier = Modifier.animateItem()) }
-                                        itemsIndexed(data.dates, key = { idx, d -> "date-${d.date}-$idx" }) { index, date ->
-                                            AilaCard(modifier = Modifier.animateItem().ailaAppear(index)) {
+                                        item(key = "sync-dates-title", contentType = "section_title") { Text("Date da riportare nel calendario", fontWeight = FontWeight.SemiBold, color = AppTheme.TextDark, modifier = Modifier.animateItem()) }
+                                        itemsIndexed(data.dates, key = { idx, d -> "date-${d.date}-$idx" }, contentType = { _, _ -> "date" }) { _, date ->
+                                            AilaCard(modifier = Modifier.animateItem()) {
                                                 Column(Modifier.padding(AppTheme.Space16), verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
                                                     Text("${formatDayMonth(date.date)} ${date.date.take(4)}", fontWeight = FontWeight.SemiBold, color = AppTheme.TextDark)
                                                     Text(date.notes, color = AppTheme.TextMuted)
                                                 }
                                             }
                                         }
-                                        item(key = "sync-prev-title") { Text("Vecchi eventi da sostituire (${selected.size})", fontWeight = FontWeight.SemiBold, color = AppTheme.TextDark, modifier = Modifier.animateItem()) }
-                                        if (data.previousEvents.isEmpty()) item(key = "sync-prev-empty") {
+                                        item(key = "sync-prev-title", contentType = "section_title") { Text("Vecchi eventi da sostituire (${selected.size})", fontWeight = FontWeight.SemiBold, color = AppTheme.TextDark, modifier = Modifier.animateItem()) }
+                                        if (data.previousEvents.isEmpty()) item(key = "sync-prev-empty", contentType = "empty") {
                                             Text("Nessuna vecchia data da selezionare. Gli eventi collegati (${data.linkedCount}) saranno aggiornati senza duplicarli.", color = AppTheme.TextMuted, modifier = Modifier.animateItem())
                                         }
-                                        itemsIndexed(data.previousEvents, key = { _, it -> it.id }) { index, event ->
-                                            AilaCard(modifier = Modifier.animateItem().ailaAppear(index)) {
+                                        itemsIndexed(data.previousEvents, key = { _, it -> it.id }, contentType = { _, _ -> "event" }) { _, event ->
+                                            AilaCard(modifier = Modifier.animateItem()) {
                                                 Row(Modifier.padding(AppTheme.Space12).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                                     circolareplus.design.AilaCheckbox(checked = event.id in selected, enabled = !busy,
                                                         onCheckedChange = { checked -> selected = if (checked) selected + event.id else selected - event.id })

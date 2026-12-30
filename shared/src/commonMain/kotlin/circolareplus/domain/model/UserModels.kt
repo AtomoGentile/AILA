@@ -1,5 +1,6 @@
 package circolareplus.domain.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -9,6 +10,7 @@ enum class UserRole {
     SECURITY_GUARD
 }
 
+@Immutable
 @Serializable
 data class User(
     val id: String,
@@ -21,6 +23,7 @@ data class User(
     val analyticsEnabled: Boolean = true
 )
 
+@Immutable
 @Serializable
 data class StudentProfile(
     val userId: String,
@@ -36,6 +39,7 @@ data class StudentProfile(
     }
 }
 
+@Immutable
 @Serializable
 data class RepresentativeRating(
     val studentId: String,
@@ -62,6 +66,7 @@ enum class SocialPreferenceScore(val value: Int) {
     }
 }
 
+@Immutable
 @Serializable
 data class SocialPreference(
     val fromStudentId: String,

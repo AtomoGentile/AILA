@@ -50,7 +50,9 @@ internal fun GitaTripPickerSheet(
     val selectedIndex = trips.indexOfFirst { it.id == activeId }.coerceAtLeast(0)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex)
     val needle = query.trim().lowercase()
-    val visible = trips.withIndex().filter { needle.isEmpty() || needle in it.value.name.lowercase() }
+    val visible = remember(trips, needle) {
+        trips.withIndex().filter { needle.isEmpty() || needle in it.value.name.lowercase() }
+    }
     fun close(select: String? = null) {
         if (closing) return
         closing = true

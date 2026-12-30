@@ -2,7 +2,6 @@ package circolareplus.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -105,11 +104,11 @@ fun PollHistoryScreen(
         // o tramite pulsante "Calcola risultati" con force=true), indipendentemente da quanti
         // studenti avessero effettivamente inviato: usare submittedCount == totalStudents qui
         // escludeva i sondaggi chiusi in anticipo, che restavano bloccati (né attivi né in storico).
-        val completedPolls = polls.filter { it.isCalculated && it.totalStudents > 0 }
+        val completedPolls = remember(polls) { polls.filter { it.isCalculated && it.totalStudents > 0 } }
         AnimatedContent(
             targetState = completedPolls.isEmpty(),
             transitionSpec = {
-                if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
                 else (fadeIn(ailaFadeSpec(AilaDuration.Quick)) + slideInVertically(ailaMoveSpec(AilaDuration.Quick)) { it / 24 }) togetherWith
                     fadeOut(ailaFadeSpec(AilaDuration.Quick))
             },
@@ -140,9 +139,7 @@ fun PollHistoryScreen(
                 val isExpanded = expandedPollId == poll.id
                 AilaCard(modifier = Modifier.ailaAppear(index)) {
                     Column(
-                        modifier = Modifier
-                            .padding(AppTheme.Space16)
-                            .animateContentSize(ailaMoveSpec(AilaDuration.Quick))
+                        modifier = Modifier.padding(AppTheme.Space16)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -195,11 +192,16 @@ fun PollHistoryScreen(
                                 color = AppTheme.TextMuted, style = MaterialTheme.typography.bodySmall)
                         }
                         Spacer(modifier = Modifier.height(AppTheme.Space12))
-                        val chevronRotation by animateFloatAsState(
-                            targetValue = if (isExpanded) 90f else 0f,
-                            animationSpec = ailaMoveSpec(AilaDuration.Quick),
-                            label = "pollHistoryChevron"
-                        )
+                        val chevronRotation = if (AppTheme.reduceMotion || AppTheme.liteEffects) {
+                            if (isExpanded) 90f else 0f
+                        } else {
+                            val animatedChevron by animateFloatAsState(
+                                targetValue = if (isExpanded) 90f else 0f,
+                                animationSpec = ailaMoveSpec(AilaDuration.Quick),
+                                label = "pollHistoryChevron"
+                            )
+                            animatedChevron
+                        }
                         circolareplus.design.AilaTextButton(
                             onClick = { onToggleResults(poll.id) },
                             modifier = Modifier.fillMaxWidth()
@@ -245,52 +247,34 @@ fun PollHistoryScreen(
 
                         AnimatedVisibility(
                             visible = isExpanded,
-                            enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick))
+                            enter = if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeIn(ailaFadeSpec(AilaDuration.Quick))
                                 else expandVertically(ailaMoveSpec(AilaDuration.Standard)) + fadeIn(ailaFadeSpec(AilaDuration.Quick)),
-                            exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                            exit = if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeOut(ailaFadeSpec(AilaDuration.Quick))
                                 else shrinkVertically(ailaMoveSpec(AilaDuration.Quick)) + fadeOut(ailaFadeSpec(AilaDuration.Quick))
                         ) {
                             Column {
                                 Spacer(modifier = Modifier.height(AppTheme.Space4))
                                 HorizontalDivider(color = AppTheme.Hairline)
                                 Spacer(modifier = Modifier.height(AppTheme.Space12))
-                                val resultsPhase = when {
-                                    isLoadingResults -> "loading"
-                                    resultsError != null -> "error"
-                                    assignments.isEmpty() -> "empty"
-                                    else -> "ready"
-                                }
-                                AnimatedContent(
-                                    targetState = resultsPhase,
-                                    transitionSpec = {
-                                        if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
-                                        else (fadeIn(ailaFadeSpec(AilaDuration.Quick)) + slideInVertically(ailaMoveSpec(AilaDuration.Quick)) { it / 16 }) togetherWith
-                                            fadeOut(ailaFadeSpec(AilaDuration.Quick))
-                                    },
-                                    label = "pollHistoryResultsPhase"
-                                ) { phase ->
-                                    when (phase) {
-                                        "loading" -> Text(
-                                            "Calcolo risultati…",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = AppTheme.TextFaint
-                                        )
-                                        "error" -> Text(
-                                            resultsError.orEmpty(),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = AppTheme.TintRedInk
-                                        )
-                                        "empty" -> Text(
-                                            "Nessuna assegnazione (nessun voto ricevuto ancora).",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = AppTheme.TextFaint
-                                        )
-                                        else -> Column(verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
-                                            assignments.forEachIndexed { rowIndex, a ->
-                                                Box(modifier = Modifier.ailaAppear(rowIndex)) {
-                                                    AssignmentRow(a)
-                                                }
-                                            }
+                                when {
+                                    isLoadingResults -> Text(
+                                        "Calcolo risultati…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppTheme.TextFaint
+                                    )
+                                    resultsError != null -> Text(
+                                        resultsError.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppTheme.TintRedInk
+                                    )
+                                    assignments.isEmpty() -> Text(
+                                        "Nessuna assegnazione (nessun voto ricevuto ancora).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppTheme.TextFaint
+                                    )
+                                    else -> Column(verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
+                                        assignments.forEach { a ->
+                                            AssignmentRow(a)
                                         }
                                     }
                                 }
@@ -324,12 +308,16 @@ private fun StatusPill(text: String, tint: Color, ink: Color) {
 @Composable
 private fun AssignmentRow(assignment: PollAssignmentDto) {
     val name = assignment.studentName ?: assignment.studentId
-    val initials = name.trim().split(" ").mapNotNull { it.firstOrNull()?.uppercaseChar() }.take(2).joinToString("")
-    val dateLabel = assignment.slotDate?.let { iso ->
-        val weekday = weekdayName(iso).take(3)
-        val dayMonth = formatDayMonth(iso)
-        if (weekday.isNotEmpty() && dayMonth.isNotEmpty()) "$weekday $dayMonth" else iso
-    } ?: ""
+    val initials = remember(name) {
+        name.trim().split(" ").mapNotNull { it.firstOrNull()?.uppercaseChar() }.take(2).joinToString("")
+    }
+    val dateLabel = remember(assignment.slotDate) {
+        assignment.slotDate?.let { iso ->
+            val weekday = weekdayName(iso).take(3)
+            val dayMonth = formatDayMonth(iso)
+            if (weekday.isNotEmpty() && dayMonth.isNotEmpty()) "$weekday $dayMonth" else iso
+        } ?: ""
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),

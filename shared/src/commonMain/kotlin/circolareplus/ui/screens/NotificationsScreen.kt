@@ -76,27 +76,36 @@ fun NotificationsScreen(
 /** Tinta, colore icona e disegno della categoria, per riconoscere il tipo di notifica a colpo d'occhio. */
 private data class CategoryVisual(val tint: Color, val ink: Color, val icon: @Composable (Color) -> Unit)
 
-@Composable
-private fun categoryVisual(category: String): CategoryVisual = when (category) {
-    NotificationKind.CIRCULARS.key ->
-        CategoryVisual(AppTheme.TintBlue, AppTheme.TintBlueInk) { AppIcons.Document(modifier = Modifier.size(19.dp), color = it) }
-    NotificationKind.BOARD.key ->
-        CategoryVisual(AppTheme.SecondaryContainer, AppTheme.OnSecondaryContainer) { AppIcons.Bulb(modifier = Modifier.size(19.dp), color = it) }
-    NotificationKind.SEATMAP.key, NOTIFICATION_CATEGORY_SEATMAP_PREFERENCES ->
-        CategoryVisual(AppTheme.TertiaryContainer, AppTheme.OnTertiaryContainer) { AppIcons.Chair(modifier = Modifier.size(19.dp), color = it) }
-    NotificationKind.POLLS.key, NOTIFICATION_CATEGORY_RANKING_POLLS ->
-        CategoryVisual(AppTheme.TertiaryContainer, AppTheme.OnTertiaryContainer) { AppIcons.Pencil(modifier = Modifier.size(19.dp), color = it) }
-    NotificationKind.CALENDAR.key ->
-        CategoryVisual(AppTheme.TertiaryContainer, AppTheme.OnTertiaryContainer) { AppIcons.Calendar(modifier = Modifier.size(19.dp), color = it) }
-    NotificationKind.BUREAUCRACY.key ->
-        CategoryVisual(AppTheme.TintBlue, AppTheme.TintBlueInk) { AppIcons.Document(modifier = Modifier.size(19.dp), color = it) }
-    NotificationKind.TRIP.key ->
-        CategoryVisual(AppTheme.TertiaryContainer, AppTheme.OnTertiaryContainer) { AppIcons.Bus(modifier = Modifier.size(19.dp), color = it) }
+private val IconDocument: @Composable (Color) -> Unit = { AppIcons.Document(modifier = Modifier.size(19.dp), color = it) }
+private val IconBulb: @Composable (Color) -> Unit = { AppIcons.Bulb(modifier = Modifier.size(19.dp), color = it) }
+private val IconChair: @Composable (Color) -> Unit = { AppIcons.Chair(modifier = Modifier.size(19.dp), color = it) }
+private val IconPencil: @Composable (Color) -> Unit = { AppIcons.Pencil(modifier = Modifier.size(19.dp), color = it) }
+private val IconCalendar: @Composable (Color) -> Unit = { AppIcons.Calendar(modifier = Modifier.size(19.dp), color = it) }
+private val IconBus: @Composable (Color) -> Unit = { AppIcons.Bus(modifier = Modifier.size(19.dp), color = it) }
+private val IconProfile: @Composable (Color) -> Unit = { AppIcons.Profile(modifier = Modifier.size(19.dp), color = it) }
+private val IconBell: @Composable (Color) -> Unit = { AppIcons.Bell(modifier = Modifier.size(19.dp), color = it) }
+
+private fun categoryVisual(
+    category: String,
+    tintBlue: Color,
+    tintBlueInk: Color,
+    secondary: Color,
+    onSecondary: Color,
+    tertiary: Color,
+    onTertiary: Color,
+    tintSlate: Color,
+    tintSlateInk: Color
+): CategoryVisual = when (category) {
+    NotificationKind.CIRCULARS.key -> CategoryVisual(tintBlue, tintBlueInk, IconDocument)
+    NotificationKind.BOARD.key -> CategoryVisual(secondary, onSecondary, IconBulb)
+    NotificationKind.SEATMAP.key, NOTIFICATION_CATEGORY_SEATMAP_PREFERENCES -> CategoryVisual(tertiary, onTertiary, IconChair)
+    NotificationKind.POLLS.key, NOTIFICATION_CATEGORY_RANKING_POLLS -> CategoryVisual(tertiary, onTertiary, IconPencil)
+    NotificationKind.CALENDAR.key -> CategoryVisual(tertiary, onTertiary, IconCalendar)
+    NotificationKind.BUREAUCRACY.key -> CategoryVisual(tintBlue, tintBlueInk, IconDocument)
+    NotificationKind.TRIP.key -> CategoryVisual(tertiary, onTertiary, IconBus)
     // Profilo: richiesta e esito del cambio nome (NOTIFICATION_CATEGORY_PROFILE, in MainAppShell).
-    "profile" ->
-        CategoryVisual(AppTheme.TintSlate, AppTheme.TintSlateInk) { AppIcons.Profile(modifier = Modifier.size(19.dp), color = it) }
-    else ->
-        CategoryVisual(AppTheme.TintSlate, AppTheme.TintSlateInk) { AppIcons.Bell(modifier = Modifier.size(19.dp), color = it) }
+    "profile" -> CategoryVisual(tintSlate, tintSlateInk, IconProfile)
+    else -> CategoryVisual(tintSlate, tintSlateInk, IconBell)
 }
 
 @Composable
@@ -105,7 +114,18 @@ private fun NotificationCard(entry: NotificationLogEntry, onClick: () -> Unit) {
     // del tutto con lo sfondo della card, rendendolo illeggibile. Ora tutti i testi seguono
     // AppTheme, che si adatta al tema, e la card resta sempre bianca — il non letto si vede dal
     // pallino in alto a destra invece che da uno sfondo blu acceso su tutta la riga.
-    val visual = categoryVisual(entry.category)
+    val tintBlue = AppTheme.TintBlue
+    val tintBlueInk = AppTheme.TintBlueInk
+    val secondary = AppTheme.SecondaryContainer
+    val onSecondary = AppTheme.OnSecondaryContainer
+    val tertiary = AppTheme.TertiaryContainer
+    val onTertiary = AppTheme.OnTertiaryContainer
+    val tintSlate = AppTheme.TintSlate
+    val tintSlateInk = AppTheme.TintSlateInk
+    val visual = remember(entry.category, tintBlue, tintBlueInk, secondary, onSecondary, tertiary, onTertiary, tintSlate, tintSlateInk) {
+        categoryVisual(entry.category, tintBlue, tintBlueInk, secondary, onSecondary, tertiary, onTertiary, tintSlate, tintSlateInk)
+    }
+    val timeLabel = remember(entry.receivedAtMillis) { relativeTimeLabel(entry.receivedAtMillis) }
 
     AilaCard(onClick = onClick) {
         Row(
@@ -132,7 +152,7 @@ private fun NotificationCard(entry: NotificationLogEntry, onClick: () -> Unit) {
                     )
                 }
                 Spacer(modifier = Modifier.height(AppTheme.Space4))
-                Text(text = relativeTimeLabel(entry.receivedAtMillis), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Normal, color = AppTheme.TextFaint)
+                Text(text = timeLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Normal, color = AppTheme.TextFaint)
             }
             if (!entry.read) {
                 Spacer(modifier = Modifier.width(AppTheme.Space8))

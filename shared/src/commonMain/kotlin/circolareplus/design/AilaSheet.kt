@@ -96,10 +96,17 @@ fun AilaBottomSheet(
     // Angoli concentrici a quelli dello schermo (il foglio sta a [inset] dal bordo).
     val radius = maxOf(circolareplus.platform.displayCornerRadius() - inset, 28.dp)
     val shape = RoundedCornerShape(radius)
-    val fadeAlpha by androidx.compose.animation.core.animateFloatAsState(
+    val fadeAlpha = androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (faded) 0f else 1f,
         label = "sheetFade"
     )
+    val density = LocalDensity.current
+    val dialogBlurEffect = remember(density) {
+        val blurPx = with(density) { AilaSheetBackdrop.dialogBlurRadius.toPx() }
+        if (blurPx > 0f) androidx.compose.ui.graphics.BlurEffect(
+            blurPx, blurPx, androidx.compose.ui.graphics.TileMode.Clamp
+        ) else null
+    }
     // Il foglio di Material resta trasparente e senza maniglia: il vetro e la maniglia sono
     // disegnati dentro il contenuto, che si muove sempre insieme al foglio quando lo si trascina.
     ModalBottomSheet(
@@ -117,13 +124,10 @@ fun AilaBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    alpha = fadeAlpha
+                    alpha = fadeAlpha.value
                     // A confirmation is above this window: frost the entire sheet,
                     // including its labels and controls, without blurring the dialog.
-                    val radius = if (!AppTheme.liteEffects && AilaSheetBackdrop.openDialogs > 0) AilaSheetBackdrop.dialogBlurRadius.toPx() else 0f
-                    renderEffect = if (radius > 0f) androidx.compose.ui.graphics.BlurEffect(
-                        radius, radius, androidx.compose.ui.graphics.TileMode.Clamp
-                    ) else null
+                    renderEffect = if (!AppTheme.liteEffects && AilaSheetBackdrop.openDialogs > 0) dialogBlurEffect else null
                 }
                 .padding(start = inset, end = inset, bottom = inset)
                 // Senza sfocatura, un fondo più denso tiene leggibili i testi sopra la schermata.

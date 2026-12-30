@@ -17,7 +17,9 @@
 //          salvata sul dispositivo.
 (function () {
   'use strict';
-  var DEFAULT_DPR_CAP = 2;
+  var lowEndDevice = (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
+    (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+  var DEFAULT_DPR_CAP = lowEndDevice ? 1.5 : 2;
   var perf = false;
   var dprCap = DEFAULT_DPR_CAP;
   // Il browser non dice "sono un iPhone" in modo diretto: si legge lo user agent. Gli iPad recenti

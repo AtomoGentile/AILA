@@ -34,12 +34,13 @@ internal fun VoiceRecordingPanel(
 ) {
     var seconds by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { while(true) { delay(1000);seconds++ } }
-    val pulse=if(AppTheme.reduceMotion) null else rememberInfiniteTransition(label="recording").animateFloat(
+    val reduce = AppTheme.reduceMotion || AppTheme.liteEffects
+    val pulse=if(reduce) null else rememberInfiniteTransition(label="recording").animateFloat(
         .45f,1f,infiniteRepeatable(tween(800),RepeatMode.Reverse),label="recording light")
     Column(Modifier.fillMaxWidth().background(AppTheme.CardSurface,RoundedCornerShape(28.dp))
         .border(1.dp,AppTheme.TintRedInk.copy(alpha=.22f),RoundedCornerShape(28.dp)).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(10.dp).alpha(pulse?.value?:1f).background(AppTheme.TintRedInk,RoundedCornerShape(5.dp)))
+            Box(Modifier.size(10.dp).graphicsLayer { alpha = pulse?.value ?: 1f }.background(AppTheme.TintRedInk,RoundedCornerShape(5.dp)))
             Column(Modifier.weight(1f)) {
                 Text("Sto registrando",style=MaterialTheme.typography.titleSmall,color=AppTheme.TextDark,fontWeight=FontWeight.SemiBold)
                 Text(subtitle,style=MaterialTheme.typography.bodySmall,color=AppTheme.TextMuted)
@@ -64,10 +65,12 @@ internal fun ChatVoiceRecordingBar(
 ) {
     var seconds by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(1000); seconds++ } }
-    val pulse = if (AppTheme.reduceMotion) null else rememberInfiniteTransition(label = "chatRec").animateFloat(
+    val reduce = AppTheme.reduceMotion || AppTheme.liteEffects
+    val sharedTransition = if (reduce) null else rememberInfiniteTransition(label = "chatRecShared")
+    val pulse = sharedTransition?.animateFloat(
         0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "chatRecDot"
     )
-    val wavePhase = if (AppTheme.reduceMotion) null else rememberInfiniteTransition(label = "chatWave").animateFloat(
+    val wavePhase = sharedTransition?.animateFloat(
         0f, 6.283f, infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart), label = "chatWavePhase"
     )
     val waveColor = AppTheme.TintRedInk.copy(alpha = 0.72f)
@@ -94,7 +97,7 @@ internal fun ChatVoiceRecordingBar(
         Box(
             Modifier
                 .size(9.dp)
-                .alpha(pulse?.value ?: 1f)
+                .graphicsLayer { alpha = pulse?.value ?: 1f }
                 .clip(CircleShape)
                 .background(AppTheme.TintRedInk)
         )
@@ -113,15 +116,17 @@ internal fun ChatVoiceRecordingBar(
             val step = size.width / count.toFloat()
             val phase = wavePhase?.value ?: 0f
             val centerY = size.height / 2f
+            val minHalf = 2.dp.toPx()
+            val stroke = (step * 0.45f).coerceIn(minHalf, 3.dp.toPx())
             for (i in 0 until count) {
                 val amp = 0.25f + 0.55f * kotlin.math.abs(kotlin.math.sin(phase + i * 0.55f)).toFloat()
                 val x = i * step + step / 2f
-                val halfH = (size.height * amp * 0.45f).coerceAtLeast(2.dp.toPx())
+                val halfH = (size.height * amp * 0.45f).coerceAtLeast(minHalf)
                 drawLine(
                     color = waveColor,
                     start = Offset(x, centerY - halfH),
                     end = Offset(x, centerY + halfH),
-                    strokeWidth = (step * 0.45f).coerceIn(2.dp.toPx(), 3.dp.toPx()),
+                    strokeWidth = stroke,
                     cap = StrokeCap.Round
                 )
             }

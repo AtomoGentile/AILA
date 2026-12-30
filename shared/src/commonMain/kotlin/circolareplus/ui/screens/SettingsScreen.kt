@@ -45,8 +45,10 @@ import circolareplus.design.contrastingAccentInk
 import circolareplus.design.NothingGlyphMark
 import circolareplus.ai.LocalAiModel
 import circolareplus.ai.deviceTierForRam
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Categorie di notifica che si possono spegnere una per una. */
 enum class NotificationKind(val key: String, val label: String, val description: String) {
@@ -224,10 +226,10 @@ fun SettingsScreen(
 
         // Ogni sezione (titolo + card) e' un elemento: su tablet e iPad larghi le sezioni si
         // dispongono su due colonne (vedi AilaAdaptiveCardList), sul telefono una sotto l'altra.
-        val sections = buildList<@Composable () -> Unit> {
+        val sections = buildList<Pair<String, @Composable () -> Unit>> {
             if(!aiOnly){
             // --- Aspetto ------------------------------------------------------------------
-            add {
+            add("aspetto" to {
                 Column {
                     AilaSectionTitle(text = "Aspetto", modifier = Modifier.ailaAppear(0))
                     Spacer(modifier = Modifier.height(AppTheme.Space12))
@@ -278,6 +280,39 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = AppTheme.TextMuted
                             )
+                            Spacer(modifier = Modifier.height(AppTheme.Space16))
+                            Text(
+                                text = "Effetti leggeri",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = AppTheme.TextDark
+                            )
+                            Spacer(modifier = Modifier.height(AppTheme.Space8))
+                            val liteOverride = AppTheme.liteEffectsOverride
+                            val liteOptions = remember { listOf("Auto", "Attivi", "Disattivi") }
+                            AilaSegmentedTabs(
+                                labels = liteOptions,
+                                selectedIndex = when (liteOverride) {
+                                    null -> 0
+                                    true -> 1
+                                    false -> 2
+                                },
+                                onSelect = { index ->
+                                    val next: Boolean? = when (index) {
+                                        1 -> true
+                                        2 -> false
+                                        else -> null
+                                    }
+                                    circolareplus.data.AppContainer.settings.liteEffectsOverride = next
+                                    AppTheme.liteEffectsOverride = next
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(AppTheme.Space8))
+                            Text(
+                                text = "Riduce sfocature, ombre e animazioni continue. In Auto si attiva su PWA e dispositivi base gamma.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppTheme.TextMuted
+                            )
                             if (uiStyle == circolareplus.design.UiStyle.NOTHING) {
                                 Spacer(modifier = Modifier.height(AppTheme.Space12))
                                 circolareplus.design.NothingGlyphSettingsSection(Modifier.fillMaxWidth())
@@ -314,8 +349,8 @@ fun SettingsScreen(
                     }
             
                 }
-            }
-            add {
+            })
+            add("subject-colors" to {
                 Column {
                     AilaSectionTitle(text = "Colori materie")
                     Spacer(modifier = Modifier.height(AppTheme.Space12))
@@ -328,9 +363,9 @@ fun SettingsScreen(
                         onColorChange = onSubjectColorChange
                     )
                 }
-            }
+            })
             // --- Offline -----------------------------------------------------------------
-            add {
+            add("offline" to {
                 Column {
                     AilaSectionTitle(text = "Uso offline")
                     Spacer(modifier = Modifier.height(AppTheme.Space12))
@@ -449,19 +484,19 @@ fun SettingsScreen(
                     }
             
                 }
-            }
-            add {
+            })
+            add("ai-link" to {
                 Column {
                     AilaSectionTitle("AI")
                     Spacer(Modifier.height(AppTheme.Space12))
                     AilaCard(onClick=onOpenAiSettings){AilaListRow(title="AI",subtitle="Attivazione, ACA, provider, servizi e privacy",tint=AppTheme.TintBlue,
                         icon={AppIcons.Sparkle(Modifier.size(20.dp),AppTheme.PrimaryBlue)},onClick=onOpenAiSettings)}
                 }
-            }
+            })
             }
             if(!aiOnly){
             // --- Notifiche ----------------------------------------------------------------
-            add {
+            add("notifications" to {
                 Column {
                     AilaSectionTitle(text = "Notifiche", modifier = Modifier.ailaAppear(2))
                     Spacer(modifier = Modifier.height(AppTheme.Space12))
@@ -508,8 +543,8 @@ fun SettingsScreen(
                     }
             
                 }
-            }
-            if (isRepresentative) add {
+            })
+            if (isRepresentative) add("seatmap-dummies" to {
                 Column {
                     AilaSectionTitle(text = "Mappa posti", modifier = Modifier.ailaAppear(3))
                     Spacer(modifier = Modifier.height(AppTheme.Space12))
@@ -528,13 +563,13 @@ fun SettingsScreen(
                         )
                     }
                 }
-            }
+            })
             }
             if(aiOnly){
-            add { AiPreferencesControls() }
+            add("ai-prefs" to { AiPreferencesControls() })
             // Il provider va scelto sempre qui, anche su dispositivi senza AI locale: prima
             // la scelta compariva solo nel riquadro AI locale (o in fondo alla schermata PWA).
-            add {
+            add("ai-provider" to {
                 Column {
                     AilaSectionTitle(text = "Provider AI", modifier = Modifier.ailaAppear(4))
                     Spacer(modifier = Modifier.height(AppTheme.Space12))
@@ -578,10 +613,10 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
+            })
 
             // Una sola sezione "API" con selettore a tre opzioni (OpenAI, Anthropic, Google)
-            add {
+            add("ai-api" to {
                 Column {
                     AilaSectionTitle(text = "API", modifier = Modifier.ailaAppear(4))
                     Spacer(modifier = Modifier.height(AppTheme.Space12))
@@ -729,10 +764,10 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
+            })
             // --- AI locale sul telefono -------------------------------------------------
             // Nascosta dove non potrà mai funzionare (iPhone con iOS < 26 o non idoneo).
-            if (showLocalAiSection) add {
+            if (showLocalAiSection) add("ai-local" to {
                 Column {
                     AilaSectionTitle(text = "AI locale (sul telefono)", modifier = Modifier.ailaAppear(6))
                     Spacer(modifier = Modifier.height(AppTheme.Space12))
@@ -886,9 +921,11 @@ fun SettingsScreen(
                                         color = AppTheme.TintRedInk,
                                         modifier = Modifier
                                             .clickable {
-                                                val freed = onDeleteOrphanModels()
-                                                orphansCleared = true
-                                                downloadStatus = "Liberati ${formatBytes(freed)}."
+                                                scope.launch {
+                                                    val freed = withContext(Dispatchers.Default) { onDeleteOrphanModels() }
+                                                    orphansCleared = true
+                                                    downloadStatus = "Liberati ${formatBytes(freed)}."
+                                                }
                                             }
                                             .ailaTextTouchTarget()
                                     )
@@ -1037,11 +1074,11 @@ fun SettingsScreen(
                     }
             
                 }
-            }
+            })
             }
             if(!aiOnly){
             // --- Telegram & Firma iOS --------------------------------------------------------
-            add {
+            add("telegram-ios" to {
                 var telegramStatus by remember { mutableStateOf<circolareplus.data.remote.dto.TelegramStatusDto?>(null) }
                 var showLinkDialog by remember { mutableStateOf(false) }
                 var generatedCodeInfo by remember { mutableStateOf<circolareplus.data.remote.dto.TelegramLinkCodeDto?>(null) }
@@ -1062,11 +1099,12 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(AppTheme.Space12))
                     AilaCard(modifier = Modifier.ailaAppear(7)) {
                         val isIosPlatform = circolareplus.platform.isIos()
-                        val sigInfo = if (isIosPlatform) {
-                            circolareplus.platform.getIosSignatureExpirationInfo(
-                                circolareplus.data.AppContainer.settings.iosFirstLaunchMillis
-                            )
-                        } else null
+                        val firstLaunch = circolareplus.data.AppContainer.settings.iosFirstLaunchMillis
+                        val sigInfo = remember(isIosPlatform, firstLaunch) {
+                            if (isIosPlatform) {
+                                circolareplus.platform.getIosSignatureExpirationInfo(firstLaunch)
+                            } else null
+                        }
 
                         if (sigInfo != null) {
                             val formattedDate = sigInfo.expiresAtIso.take(10)
@@ -1173,9 +1211,9 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(AppTheme.Space24))
-            }
+            })
             // --- Info ----------------------------------------------------------------------
-            add {
+            add("info" to {
                 Column {
                     AilaSectionTitle(text = "Informazioni", modifier = Modifier.ailaAppear(8))
                     Spacer(modifier = Modifier.height(AppTheme.Space12))
@@ -1229,11 +1267,12 @@ fun SettingsScreen(
                     }
             
                 }
-            }
+            })
         }
         }
         circolareplus.design.AilaAdaptiveCardList(
             items = sections,
+            key = { it.first },
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = AppTheme.Space16,
@@ -1241,7 +1280,7 @@ fun SettingsScreen(
                 top = AppTheme.Space16,
                 bottom = AppTheme.Space32
             )
-        ) { _, section -> section() }
+        ) { _, section -> section.second() }
     }
 }
 
@@ -1411,14 +1450,16 @@ private fun AccentPicker(
                 val swatch = androidx.compose.ui.graphics.Color(
                     if (AppTheme.isDarkMode) option.primaryDark else option.primaryLight
                 )
-                val ring by androidx.compose.animation.core.animateDpAsState(
-                    targetValue = if (isSelected) 3.dp else 0.dp,
+                val targetRing = if (isSelected) 3.dp else 0.dp
+                val ring = if (AppTheme.liteEffects || AppTheme.reduceMotion) targetRing
+                else androidx.compose.animation.core.animateDpAsState(
+                    targetValue = targetRing,
                     // Selezione che risponde al dito: molla giocosa del sistema (senza rimbalzo con
                     // "Riduci movimento"). Lo spessore dell'anello e lo stacco del pallino sotto sono
                     // geometria del selettore, non spaziatura: restano 3/6dp.
                     animationSpec = circolareplus.design.ailaBouncySpring(),
                     label = "accentRing"
-                )
+                ).value
                 Box(
                     modifier = Modifier
                         .size(44.dp)

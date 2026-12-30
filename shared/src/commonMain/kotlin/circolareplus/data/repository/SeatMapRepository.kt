@@ -260,11 +260,10 @@ class SeatMapRepository(private val api: ApiClient? = null) {
         var neighborhoodCursor = 0
         var neighborhoodGeometry: List<Triple<Int, Int, Int>>? = null
         val proposals = mutableListOf<SeatMapProposal>()
+        var lastYieldMark = kotlin.time.TimeSource.Monotonic.markNow()
         for (i in 1..totalSearches) {
             if (proposals.isNotEmpty() && shouldStop()) break
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            // A real suspension lets the browser render progress between CPU-bound searches.
-            kotlinx.coroutines.delay(1)
             val seed = baseSeed + i
             var generated = SeatMapOptimizer.optimize(
                 students = students,
@@ -354,6 +353,11 @@ class SeatMapRepository(private val api: ApiClient? = null) {
             }
             proposals.add(proposal)
             onProgress(i, totalSearches)
+            if (i < totalSearches && lastYieldMark.elapsedNow().inWholeMilliseconds >= 50L) {
+                // Time-budgeted suspension lets the browser render progress without clamping every search.
+                kotlinx.coroutines.delay(1)
+                lastYieldMark = kotlin.time.TimeSource.Monotonic.markNow()
+            }
         }
 
         // Multi-start: prioritize the weighted objective, not social satisfaction alone.

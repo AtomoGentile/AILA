@@ -37,18 +37,23 @@ internal fun AnimatedBriefItems(
     spacing: Dp = 0.dp,
     content: @Composable (index: Int, item: AilaBriefItemDto) -> Unit
 ) {
-    val current = items.distinctBy { it.id }
-    val indices = current.mapIndexed { index, item -> item.id to index }.toMap()
-    var retained by remember { mutableStateOf(emptyList<AilaBriefItemDto>()) }
-    val displayed = current.toMutableList()
-    // Le righe in uscita conservano il loro posto fino alla fine della transizione.
-    retained.forEachIndexed { index, item ->
-        if (item.id !in indices) displayed.add(index.coerceAtMost(displayed.size), item)
+    val current = remember(items) { items.distinctBy { it.id } }
+    val indices = remember(current) { current.mapIndexed { index, item -> item.id to index }.toMap() }
+    var retained by remember { mutableStateOf(current) }
+    val displayed = remember(current, retained) {
+        val list = current.toMutableList()
+        // Le righe in uscita conservano il loro posto fino alla fine della transizione.
+        retained.forEachIndexed { index, item ->
+            if (item.id !in indices) list.add(index.coerceAtMost(list.size), item)
+        }
+        list
     }
-    SideEffect { retained = displayed }
+    LaunchedEffect(current) {
+        retained = displayed
+    }
 
     if (displayed.isEmpty()) return
-    val reduceMotion = AppTheme.reduceMotion
+    val reduceMotion = AppTheme.reduceMotion || AppTheme.liteEffects
     val density = LocalDensity.current
     val entranceOffset = with(density) { 32.dp.roundToPx() }
     val exitOffset = with(density) { 12.dp.roundToPx() }
@@ -62,15 +67,15 @@ internal fun AnimatedBriefItems(
             key(item.id) {
                 val index = indices[item.id]
                 val visible = index != null
-                val state = remember { MutableTransitionState(false) }
+                val state = remember { MutableTransitionState(visible) }
                 state.targetState = visible
                 LaunchedEffect(visible, state.isIdle) {
                     if (!visible && state.isIdle) retained = retained.filterNot { it.id == item.id }
                 }
 
                 val delay = (index ?: displayedIndex).coerceAtMost(2) * 45
-                val fadeIn = fadeIn(ailaFadeSpec(240, delay))
-                val fadeOut = fadeOut(ailaFadeSpec(if (reduceMotion) 150 else 210))
+                val fadeIn = fadeIn(ailaFadeSpec(if (reduceMotion) 0 else 240, if (reduceMotion) 0 else delay))
+                val fadeOut = fadeOut(ailaFadeSpec(if (reduceMotion) 120 else 210))
                 AnimatedVisibility(
                     visibleState = state,
                     enter = if (reduceMotion) fadeIn else fadeIn +

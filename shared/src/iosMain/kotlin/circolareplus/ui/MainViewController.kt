@@ -20,17 +20,21 @@ import platform.UIKit.UIWindowScene
  * file non compilava da quando sono stati aggiunti i target iOS alla build. Ora chiama la shell
  * senza argomenti, come fa MainActivity: la sessione la ripristina da sé.
  */
-fun MainViewController(): UIViewController = ComposeUIViewController {
+fun MainViewController(): UIViewController {
     // Come su Android: tema riletto prima della prima composizione, per non far lampeggiare
-    // il bianco a chi usa il tema scuro.
+    // il bianco a chi usa il tema scuro (e fuori dalla lambda @Composable per evitare scritture
+    // di stato in fase di composizione a ogni ricomposizione radice).
     AppTheme.isDarkMode = AppContainer.settings.isDarkMode
     AppTheme.uiStyle = circolareplus.design.UiStyle.fromKey(AppContainer.settings.uiStyleKey)
     AppTheme.accent = circolareplus.design.AilaAccent.fromKey(AppContainer.settings.accentKey)
     AppTheme.secondaryAccent = circolareplus.design.AilaAccent.fromKey(AppContainer.settings.secondaryAccentKey)
     AppTheme.tertiaryAccent = circolareplus.design.AilaAccent.fromKey(AppContainer.settings.tertiaryAccentKey)
-    SyncWindowInterfaceStyle()
-    AilaTheme {
-        MainAppShell()
+    AppTheme.liteEffectsOverride = AppContainer.settings.liteEffectsOverride
+    return ComposeUIViewController {
+        SyncWindowInterfaceStyle()
+        AilaTheme {
+            MainAppShell()
+        }
     }
 }
 

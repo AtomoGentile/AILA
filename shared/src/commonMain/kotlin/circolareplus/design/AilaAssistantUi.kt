@@ -33,10 +33,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -249,22 +252,30 @@ fun Modifier.ailaTopicSurface(shape: Shape, tint: Color, ink: Color): Modifier =
 fun Modifier.ailaFocusRing(focused: Boolean, shape: Shape): Modifier {
     if (AppTheme.isNothing) return if (focused) this.border(1.5.dp, AppTheme.PrimaryBlue, shape) else this
 
-    val progress by animateFloatAsState(
+    val progress = animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
         animationSpec = ailaFadeSpec(AilaDuration.Standard),
         label = "focusRing"
     )
-    if (progress < 0.01f) return this
-    val ring = Brush.linearGradient(
-        listOf(
-            AilaAssistantViolet.copy(alpha = progress),
-            AilaAssistantBlue.copy(alpha = progress),
-            AilaAssistantTeal.copy(alpha = progress)
-        )
-    )
     // Glass: un filo sottile, come i bordi del vetro. Material: piu' spesso, come il contorno di
     // un campo Material al focus.
-    return this.border(if (AppTheme.isGlass) 1.5.dp else 2.dp, ring, shape)
+    val strokeWidth = if (AppTheme.isGlass) 1.5.dp else 2.dp
+    val violet = AilaAssistantViolet
+    val blue = AilaAssistantBlue
+    val teal = AilaAssistantTeal
+    return this.drawWithCache {
+        val strokePx = strokeWidth.toPx()
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val ring = Brush.linearGradient(listOf(violet, blue, teal))
+        val stroke = Stroke(width = strokePx)
+        onDrawWithContent {
+            drawContent()
+            val p = progress.value
+            if (p >= 0.01f) {
+                drawOutline(outline = outline, brush = ring, alpha = p, style = stroke)
+            }
+        }
+    }
 }
 
 /**
@@ -363,8 +374,9 @@ fun Modifier.ailaPulse(): Modifier {
 @Composable
 private fun RotatingPlaceholder(base: String, examples: List<String>) {
     var index by remember { mutableIntStateOf(-1) }
-    LaunchedEffect(examples, AppTheme.reduceMotion) {
-        if (AppTheme.reduceMotion) return@LaunchedEffect
+    val reduce = AppTheme.reduceMotion || AppTheme.liteEffects
+    LaunchedEffect(examples, reduce) {
+        if (reduce) return@LaunchedEffect
         while (true) {
             delay(3500)
             index = (index + 1) % examples.size

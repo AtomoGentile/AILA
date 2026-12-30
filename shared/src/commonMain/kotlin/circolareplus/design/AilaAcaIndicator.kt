@@ -21,6 +21,28 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlin.math.sin
 
+private val AcaBlue = Color(0xFF668BFF)
+private val AcaViolet = Color(0xFFA27AF7)
+private val AcaTeal = Color(0xFF49CFA7)
+private val AcaRose = Color(0xFFDE8BAF)
+private val AcaPeach = Color(0xFFF2AD83)
+
+private fun acaCloudBrush(color: Color): Brush = Brush.radialGradient(
+    0f to color,
+    0.23f to color.copy(alpha = 0.74f),
+    0.52f to color.copy(alpha = 0.28f),
+    0.78f to color.copy(alpha = 0.055f),
+    1f to color.copy(alpha = 0f),
+    center = Offset.Zero,
+    radius = 1f
+)
+
+private val AcaBlueBrush = acaCloudBrush(AcaBlue)
+private val AcaVioletBrush = acaCloudBrush(AcaViolet)
+private val AcaTealBrush = acaCloudBrush(AcaTeal)
+private val AcaRoseBrush = acaCloudBrush(AcaRose)
+private val AcaPeachBrush = acaCloudBrush(AcaPeach)
+
 /** Diffuse light follows the edges, with broader clouds around the lower corners. */
 @Composable fun AilaAcaIndicator(active: Boolean) {
     if (AppTheme.isNothing) {
@@ -29,14 +51,15 @@ import kotlin.math.sin
         }
         return
     }
-    val reduced = AppTheme.reduceMotion
+    val reduced = AppTheme.reduceMotion || AppTheme.liteEffects
     val opacity = animateFloatAsState(
-        if(active) 1f else 0f,
-        tween(if(reduced) 80 else if(active) 360 else 1400, easing = LinearOutSlowInEasing),
+        if (active) 1f else 0f,
+        tween(if (reduced) 80 else if (active) 360 else 1400, easing = LinearOutSlowInEasing),
         label = "aca ambient light"
     )
-    if(!active && opacity.value == 0f) return
-    val travel = if(reduced) null else rememberInfiniteTransition(label = "aca light").animateFloat(
+    val hasOpacity by remember { derivedStateOf { opacity.value > 0f } }
+    if (!active && !hasOpacity) return
+    val travel = if (reduced) null else rememberInfiniteTransition(label = "aca light").animateFloat(
         0f, 1f, infiniteRepeatable(tween(4200, easing = LinearEasing)), label = "aca drift"
     )
     val radius = maxOf(circolareplus.platform.displayCornerRadius(), 28.dp)
@@ -48,37 +71,27 @@ import kotlin.math.sin
             .semantics { contentDescription = "ACA attiva · bordo luminoso" }
     ) {
         val phase = (travel?.value ?: 0f) * 6.2831855f
-        fun wave(offset:Float) = (sin(phase + offset) + 1f) * .5f
-        val gain = opacity.value * if(reduced) 1f else .90f + .10f * wave(1f)
-        val blue = Color(0xFF668BFF)
-        val violet = Color(0xFFA27AF7)
-        val teal = Color(0xFF49CFA7)
-        val rose = Color(0xFFDE8BAF)
-        val peach = Color(0xFFF2AD83)
+        fun wave(offset: Float) = (sin(phase + offset) + 1f) * 0.5f
+        val gain = opacity.value * if (reduced) 1f else 0.90f + 0.10f * wave(1f)
         val width = size.width
         val height = size.height
-        // Scaled radial gradients create a soft falloff without blur filters or stacked outlines.
-        fun cloud(x:Float,y:Float,rx:Float,ry:Float,color:Color,strength:Float) {
-            withTransform({ translate(x,y); scale(rx,ry,pivot=Offset.Zero) }) {
-                drawCircle(brush = Brush.radialGradient(
-                    0f to color.copy(alpha = strength * gain),
-                    .23f to color.copy(alpha = strength * gain * .74f),
-                    .52f to color.copy(alpha = strength * gain * .28f),
-                    .78f to color.copy(alpha = strength * gain * .055f),
-                    1f to color.copy(alpha = 0f),
-                    center = Offset.Zero, radius = 1f
-                ), radius = 1f, center = Offset.Zero)
+        // Pre-cached unit radial gradients create a soft falloff without per-frame brush allocations.
+        fun cloud(x: Float, y: Float, rx: Float, ry: Float, brush: Brush, strength: Float) {
+            val alpha = (strength * gain).coerceIn(0f, 1f)
+            if (alpha <= 0f) return
+            withTransform({ translate(x, y); scale(rx, ry, pivot = Offset.Zero) }) {
+                drawCircle(brush = brush, radius = 1f, center = Offset.Zero, alpha = alpha)
             }
         }
-        val side = minOf(70.dp.toPx(), width * .18f)
-        cloud(-side * .16f, height * (.12f + .70f * wave(0f)), side, height * .36f, lerp(blue,violet,wave(2f)), .68f)
-        cloud(width + side * .13f, height * (.12f + .70f * wave(2.5f)), side, height * .36f, lerp(blue,teal,wave(1f)), .74f)
-        val lower = minOf(160.dp.toPx(), width * .40f)
-        cloud(-lower * .12f, height - 30.dp.toPx() - 85.dp.toPx() * wave(1f), lower, lower * 1.65f, violet, .82f)
-        cloud(width + lower * .10f, height - 34.dp.toPx() - 90.dp.toPx() * wave(3f), lower, lower * 1.55f, lerp(blue,violet,wave(3f)), .76f)
-        cloud(-10.dp.toPx(), height + 8.dp.toPx(), lower * .63f, lower * .95f, lerp(peach,rose,wave(4f)), .72f)
-        cloud(width * (.15f + .70f * wave(4f)), height + 22.dp.toPx(), width * .70f, 95.dp.toPx(), lerp(violet,blue,wave(5f)), .54f)
-        cloud(width * (.08f + .84f * wave(3f)), -15.dp.toPx(), width * .50f, 52.dp.toPx(), blue, .32f)
-        cloud(width * (.08f + .84f * wave(0f)), -12.dp.toPx(), width * .38f, 46.dp.toPx(), teal, .30f)
+        val side = minOf(70.dp.toPx(), width * 0.18f)
+        cloud(-side * 0.16f, height * (0.12f + 0.70f * wave(0f)), side, height * 0.36f, if (wave(2f) > 0.5f) AcaVioletBrush else AcaBlueBrush, 0.68f)
+        cloud(width + side * 0.13f, height * (0.12f + 0.70f * wave(2.5f)), side, height * 0.36f, if (wave(1f) > 0.5f) AcaTealBrush else AcaBlueBrush, 0.74f)
+        val lower = minOf(160.dp.toPx(), width * 0.40f)
+        cloud(-lower * 0.12f, height - 30.dp.toPx() - 85.dp.toPx() * wave(1f), lower, lower * 1.65f, AcaVioletBrush, 0.82f)
+        cloud(width + lower * 0.10f, height - 34.dp.toPx() - 90.dp.toPx() * wave(3f), lower, lower * 1.55f, if (wave(3f) > 0.5f) AcaVioletBrush else AcaBlueBrush, 0.76f)
+        cloud(-10.dp.toPx(), height + 8.dp.toPx(), lower * 0.63f, lower * 0.95f, if (wave(4f) > 0.5f) AcaRoseBrush else AcaPeachBrush, 0.72f)
+        cloud(width * (0.15f + 0.70f * wave(4f)), height + 22.dp.toPx(), width * 0.70f, 95.dp.toPx(), if (wave(5f) > 0.5f) AcaBlueBrush else AcaVioletBrush, 0.54f)
+        cloud(width * (0.08f + 0.84f * wave(3f)), -15.dp.toPx(), width * 0.50f, 52.dp.toPx(), AcaBlueBrush, 0.32f)
+        cloud(width * (0.08f + 0.84f * wave(0f)), -12.dp.toPx(), width * 0.38f, 46.dp.toPx(), AcaTealBrush, 0.30f)
     }
 }

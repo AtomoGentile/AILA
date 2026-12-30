@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -106,8 +107,12 @@ fun AcaContextOverlay(
     val composerExpansion=maxOf(expansion,dragProgress)
     val dark = AppTheme.isDarkMode
     val shape = RoundedCornerShape(28.dp)
-    val composerRadius=48.dp-20.dp*composerExpansion
-    val composerShape = RoundedCornerShape(composerRadius)
+    val composerRadius = if (AppTheme.liteEffects) {
+        if (expanded) 28.dp else 48.dp
+    } else {
+        48.dp - 20.dp * composerExpansion
+    }
+    val composerShape = remember(composerRadius) { RoundedCornerShape(composerRadius) }
     // Opaque ink surfaces keep text from the page underneath out of the controls.
     val surface = if(AppTheme.isNothing) listOf(AppTheme.SurfaceWhite,AppTheme.SurfaceWhite) else if(dark) listOf(Color(0xFF08090E), Color(0xFF0B0C13), Color(0xFF161827))
         else listOf(Color(0xFFF7F9FF), Color(0xFFECF0FA))
@@ -122,7 +127,7 @@ fun AcaContextOverlay(
         tween(if (AppTheme.reduceMotion) 80 else if (rainbowActive) 260 else 1400, easing = LinearOutSlowInEasing),
         label = "aca contextual rainbow"
     )
-    val rainbowTravel = if (AppTheme.reduceMotion || rainbowAlpha <= 0f) null else rememberInfiniteTransition(label = "aca contextual rainbow travel")
+    val rainbowTravel = if (AppTheme.reduceMotion || AppTheme.liteEffects || rainbowAlpha <= 0f) null else rememberInfiniteTransition(label = "aca contextual rainbow travel")
         .animateFloat(0f, 1f, infiniteRepeatable(tween(3600, easing = LinearEasing)), label = "aca contextual perimeter position")
     val sendFill by animateColorAsState(
         if(canSend || recording) AppTheme.PrimaryBlue else if(dark) Color(0xFF272F40) else Color(0xFFD0D9EA),
@@ -163,8 +168,9 @@ fun AcaContextOverlay(
                             circolareplus.ui.screens.AssistantActionPreview(message = action, isBusy = thinking,
                                 onConfirm = { if(isInteractive) onConfirm() }, onCancel = { if(isInteractive) onCancel() }, onRecover = {})
                         } else answer?.let {
+                            val formattedAnswer = remember(it) { formatAilaMarkdown(it) }
                             AilaResponseText(
-                                text=formatAilaMarkdown(it),
+                                text=formattedAnswer,
                                 responseId=action?.id ?: it,
                                 onComplete={ answerPresented=true; onAnswerPresented() }
                             )
@@ -175,7 +181,13 @@ fun AcaContextOverlay(
             val composerSurface = if(AppTheme.isGlass) Modifier.ailaGlassSurface(composerShape,
                 tint=(if(dark) Color(0xFF090C13) else Color.White).copy(alpha=if(dark) .98f else .94f))
                 else Modifier.background(Brush.linearGradient(surface)).border(1.dp,edge,composerShape)
-            Column(Modifier.fillMaxWidth().shadow(12.dp,composerShape).clip(composerShape).then(composerSurface)
+            val rainbowPrimary = AppTheme.PrimaryBlue
+            val rainbowIsNothing = AppTheme.isNothing
+            val rainbowViolet = AilaAssistantViolet
+            val rainbowTeal = AilaAssistantTeal
+            Column(Modifier.fillMaxWidth()
+                .then(if (AppTheme.liteEffects) Modifier else Modifier.shadow(12.dp, composerShape))
+                .clip(composerShape).then(composerSurface)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .pointerInput(isInteractive,recording,transcribing) {
                     var distance=0f
@@ -194,23 +206,42 @@ fun AcaContextOverlay(
                         },
                         onDragCancel={distance=0f;dragging=false;dragProgress=0f;dragDistancePx=0f})
                 }
-                .drawBehind {
-                    if (rainbowAlpha > 0f) {
-                        val stroke = (1.5f + dragProgress * 3f).dp.toPx()
-                        val colors = if(AppTheme.isNothing) listOf(AppTheme.PrimaryBlue,AppTheme.PrimaryBlue) else listOf(
-                            AppTheme.PrimaryBlue.copy(alpha = (.72f + dragProgress * .28f) * rainbowAlpha),
-                            AilaAssistantViolet.copy(alpha = (.68f + dragProgress * .27f) * rainbowAlpha),
-                            AilaAssistantTeal.copy(alpha = (.68f + dragProgress * .27f) * rainbowAlpha),
-                            AppTheme.PrimaryBlue.copy(alpha = (.72f + dragProgress * .28f) * rainbowAlpha)
-                        )
-                        val radius = composerRadius.toPx()
-                        val perimeter = (2f * (size.width + size.height - 4f * radius) + 2f * kotlin.math.PI.toFloat() * radius).coerceAtLeast(1f)
-                        val segment = perimeter * .17f
-                        drawRoundRect(brush = Brush.sweepGradient(colors.map { it.copy(alpha = it.alpha * .18f) }),
-                            cornerRadius = CornerRadius(radius), style = Stroke(stroke))
-                        drawRoundRect(brush = Brush.sweepGradient(colors), cornerRadius = CornerRadius(radius),
-                            style = Stroke(stroke * 1.6f, pathEffect = PathEffect.dashPathEffect(
-                                floatArrayOf(segment, perimeter - segment), (rainbowTravel?.value ?: 0f) * perimeter)))
+                .drawWithCache {
+                    val baseColors = if (rainbowIsNothing) listOf(rainbowPrimary, rainbowPrimary) else listOf(
+                        rainbowPrimary,
+                        rainbowViolet,
+                        rainbowTeal,
+                        rainbowPrimary
+                    )
+                    val sweepBrush = Brush.sweepGradient(baseColors)
+                    val radiusPx = composerRadius.toPx()
+                    val cornerRadius = CornerRadius(radiusPx)
+                    val perimeter = (2f * (size.width + size.height - 4f * radiusPx) + 2f * kotlin.math.PI.toFloat() * radiusPx).coerceAtLeast(1f)
+                    val segment = perimeter * 0.17f
+                    val intervals = floatArrayOf(segment, perimeter - segment)
+                    onDrawBehind {
+                        if (rainbowAlpha > 0f) {
+                            val stroke = (1.5f + dragProgress * 3f).dp.toPx()
+                            val baseAlpha = (0.70f + dragProgress * 0.28f) * rainbowAlpha
+                            drawRoundRect(
+                                brush = sweepBrush,
+                                cornerRadius = cornerRadius,
+                                style = Stroke(stroke),
+                                alpha = (baseAlpha * 0.18f).coerceIn(0f, 1f)
+                            )
+                            drawRoundRect(
+                                brush = sweepBrush,
+                                cornerRadius = cornerRadius,
+                                style = Stroke(
+                                    stroke * 1.6f,
+                                    pathEffect = PathEffect.dashPathEffect(
+                                        intervals,
+                                        (rainbowTravel?.value ?: 0f) * perimeter
+                                    )
+                                ),
+                                alpha = baseAlpha.coerceIn(0f, 1f)
+                            )
+                        }
                     }
                 }
                 .semantics {

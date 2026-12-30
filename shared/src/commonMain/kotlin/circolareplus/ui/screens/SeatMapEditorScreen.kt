@@ -48,7 +48,8 @@ import circolareplus.design.ailaDeskLabel
 import circolareplus.design.ailaDeskBadge
 import circolareplus.domain.model.SocialPreferenceScore
 import circolareplus.domain.model.User
-import kotlinx.coroutines.delay
+
+private val DeskShape16 = RoundedCornerShape(16.dp)
 
 /** Riferimento a un posto selezionato nell'editor: indice del banco + indice del posto (0=A,
  * 1=B, 2=C — quest'ultimo solo per i banchi da trio). */
@@ -103,7 +104,7 @@ fun SeatMapEditorScreen(
     var screenOrigin by remember { mutableStateOf(Offset.Zero) }
     var gridBounds by remember { mutableStateOf<DeskBounds?>(null) }
     var dragStartPointer by remember { mutableStateOf(Offset.Zero) }
-    var dragPointer by remember { mutableStateOf(Offset.Zero) }
+    val dragPointerState = remember { mutableStateOf(Offset.Zero) }
     var dragSourceBounds by remember { mutableStateOf<DeskBounds?>(null) }
 
     // --- Stato del drag&drop dei banchi --------------------------------------------------
@@ -111,11 +112,29 @@ fun SeatMapEditorScreen(
     // (posizione nella lista assignments), la stessa unita' di onSwapSeats/onSwapDesks.
     var draggingDeskIndex by remember { mutableStateOf<Int?>(null) }
     var hoveredDeskIndex by remember { mutableStateOf<Int?>(null) }
-    // Bordo di ogni banco visibile, aggiornato a ogni layout (scroll compreso): durante il drag
-    // il banco sotto il dito e' quello col centro piu' vicino al puntatore, fra i banchi attual-
-    // mente visibili (un banco fuori schermo non e' un bersaglio sensato e il suo bordo sarebbe
-    // stante: si filtrano sui banchi visibili, vedi deskIndexUnderPointer).
-    val deskBounds = remember { androidx.compose.runtime.mutableStateMapOf<Int, DeskBounds>() }
+    // Bordo di ogni banco visibile, aggiornato a ogni layout (scroll compreso): HashMap semplice
+    // evita ricomposizioni della griglia a ogni aggiornamento di onGloballyPositioned.
+    val deskBounds = remember { HashMap<Int, DeskBounds>() }
+    val forbiddenDeskIndices = remember(assignments, socialPreferences) {
+        buildSet {
+            assignments.forEachIndexed { deskIndex, desk ->
+                val a = desk.studentAId
+                val b = desk.studentBId
+                val c = desk.studentCId
+                val forbidden = (a != null && b != null && SeatMapOptimizer.isForbiddenPair(a, b, socialPreferences)) ||
+                    (a != null && c != null && SeatMapOptimizer.isForbiddenPair(a, c, socialPreferences)) ||
+                    (b != null && c != null && SeatMapOptimizer.isForbiddenPair(b, c, socialPreferences))
+                if (forbidden) add(deskIndex)
+            }
+        }
+    }
+    val rowsWithThirdSeat = remember(assignments) {
+        buildSet {
+            assignments.forEach { desk ->
+                if (desk.hasThirdSeat) add(desk.row)
+            }
+        }
+    }
 
     fun endDeskDrag() {
         val from = draggingDeskIndex
@@ -137,7 +156,7 @@ fun SeatMapEditorScreen(
         selectedSeat = null
         if (draggingDeskIndex == null) {
             dragStartPointer = pointer
-            dragPointer = pointer
+            dragPointerState.value = pointer
             dragSourceBounds = deskBounds[from]
             draggingDeskIndex = from
             hoveredDeskIndex = null
@@ -148,11 +167,11 @@ fun SeatMapEditorScreen(
     // coordinate root (posizione della presa + offset locale dell'evento).
     fun dragGripFrom(deskIndex: Int, pointerInRoot: Offset) {
         if (draggingDeskIndex == deskIndex) {
-            dragPointer = pointerInRoot
-            hoveredDeskIndex = deskIndexUnderPointer(
+            dragPointerState.value = pointerInRoot
+            hoveredDeskIndex = deskIndexUnderPointerForItems(
                 pointerInRoot = pointerInRoot,
                 deskBounds = deskBounds,
-                visibleCellIndexes = gridState.layoutInfo.visibleItemsInfo.map { it.index },
+                visibleItems = gridState.layoutInfo.visibleItemsInfo,
                 cells = deskCells,
                 tolerance = with(density) { 12.dp.toPx() },
                 viewport = gridBounds
@@ -186,22 +205,25 @@ fun SeatMapEditorScreen(
 
     LaunchedEffect(draggingDeskIndex) {
         val from = draggingDeskIndex ?: return@LaunchedEffect
+        val edgePx = with(density) { 48.dp.toPx() }
+        val maxStepPx = with(density) { 12.dp.toPx() }
         while (draggingDeskIndex == from) {
+            withFrameNanos { }
+            if (draggingDeskIndex != from) break
             val bounds = gridBounds
             if (bounds != null) {
-                val edge = with(density) { 48.dp.toPx() }
-                val y = dragPointer.y - bounds.position.y
+                val pointer = dragPointerState.value
+                val y = pointer.y - bounds.position.y
                 val speed = when {
-                    y < edge -> -((edge - y) / edge).coerceIn(0f, 1f)
-                    y > bounds.size.height - edge -> ((y - bounds.size.height + edge) / edge).coerceIn(0f, 1f)
+                    y < edgePx -> -((edgePx - y) / edgePx).coerceIn(0f, 1f)
+                    y > bounds.size.height - edgePx -> ((y - bounds.size.height + edgePx) / edgePx).coerceIn(0f, 1f)
                     else -> 0f
                 }
                 if (speed != 0f) {
-                    gridState.scrollBy(speed * with(density) { 12.dp.toPx() })
-                    dragGripFrom(from, dragPointer)
+                    gridState.scrollBy(speed * maxStepPx)
+                    dragGripFrom(from, pointer)
                 }
             }
-            delay(16)
         }
     }
 
@@ -321,8 +343,8 @@ fun SeatMapEditorScreen(
                 .onGloballyPositioned { gridBounds = DeskBounds(it.positionInRoot(), it.size) }
                 .seatMapDragInput(
                     origin = { gridBounds?.position ?: screenOrigin },
-                    deskAt = { point -> deskIndexUnderPointer(point, deskBounds,
-                        gridState.layoutInfo.visibleItemsInfo.map { it.index }, deskCells, 0f) },
+                    deskAt = { point -> deskIndexUnderPointerForItems(point, deskBounds,
+                        gridState.layoutInfo.visibleItemsInfo, deskCells, 0f) },
                     onStart = { index, point -> startGripDrag(index, point) },
                     onDrag = { index, point -> dragGripFrom(index, point) },
                     onEnd = { index -> endGripDrag(index) },
@@ -345,17 +367,14 @@ fun SeatMapEditorScreen(
                 val sA = desk.studentAId?.let { studentsMap[it] }
                 val sB = desk.studentBId?.let { studentsMap[it] }
                 val sC = desk.studentCId?.let { studentsMap[it] }
-                // Qualunque coppia vietata (-2/-2) all'interno del banco lo segnala, non solo A-B:
-                // un trio ha fino a tre coppie possibili (A-B, A-C, B-C).
-                val occupantIds = listOfNotNull(desk.studentAId, desk.studentBId, desk.studentCId)
-                val isForbidden = occupantIds.indices.any { i ->
-                    ((i + 1) until occupantIds.size).any { j ->
-                        SeatMapOptimizer.isForbiddenPair(occupantIds[i], occupantIds[j], socialPreferences)
-                    }
-                }
+                val isForbidden = deskIndex in forbiddenDeskIndices
 
-                val deskShape = RoundedCornerShape(if (AppTheme.isGlass) AppTheme.SmallElementRadius + 2.dp else 16.dp)
                 val glass = AppTheme.isGlass
+                val deskShape = if (glass && AppTheme.SmallElementRadius != 14.dp) {
+                    RoundedCornerShape(AppTheme.SmallElementRadius + 2.dp)
+                } else {
+                    DeskShape16
+                }
                 // Layout observer: aggiorna il bordo del banco (serve sopra, per bersaglio/dito).
                 val boundsModifier = Modifier.onGloballyPositioned { coords ->
                     deskBounds[deskIndex] = DeskBounds(coords.positionInRoot(), coords.size)
@@ -426,20 +445,24 @@ fun SeatMapEditorScreen(
                         // Lo slot libero usa la stessa testata, gli stessi posti e le stesse
                         // spaziature dei banchi occupati. Nessuna altezza fissa, anche con font grandi.
                         val seatCount = if (isVacant) {
-                            if (assignments.any { it.row == desk.row && it.hasThirdSeat }) 3 else 2
+                            if (desk.row in rowsWithThirdSeat) 3 else 2
                         } else if (desk.hasThirdSeat) 3 else 2
                         Box(contentAlignment = Alignment.Center) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = if (isVacant) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier
                             ) {
-                                val names = listOf(sA?.firstName, sB?.firstName, sC?.firstName)
                                 repeat(seatCount) { seatIndex ->
+                                    val studentName = when (seatIndex) {
+                                        0 -> sA?.firstName
+                                        1 -> sB?.firstName
+                                        else -> sC?.firstName
+                                    }
                                     if (seatIndex > 0) HorizontalDivider(
                                         modifier = Modifier.padding(vertical = 2.dp), color = AppTheme.Hairline
                                     )
                                     SeatSlotLabel(
-                                        name = names[seatIndex],
+                                        name = studentName,
                                         isSelected = selectedSeat == EditableSeatRef(deskIndex, seatIndex),
                                         enabled = !isVacant,
                                         onClick = {
@@ -470,9 +493,16 @@ fun SeatMapEditorScreen(
     val source = draggingDeskIndex?.let { assignments.getOrNull(it) }
     val bounds = dragSourceBounds
     if (source != null && bounds != null) {
-        val offset = bounds.position - screenOrigin + (dragPointer - dragStartPointer)
+        val baseOffsetX = bounds.position.x - screenOrigin.x - dragStartPointer.x
+        val baseOffsetY = bounds.position.y - screenOrigin.y - dragStartPointer.y
         Box(modifier = Modifier.width(with(density) { bounds.size.width.toDp() }).zIndex(10f)
-            .graphicsLayer { translationX = offset.x; translationY = offset.y; alpha = 0.95f; shadowElevation = 10.dp.toPx() }) {
+            .graphicsLayer {
+                val pointer = dragPointerState.value
+                translationX = baseOffsetX + pointer.x
+                translationY = baseOffsetY + pointer.y
+                alpha = 0.95f
+                shadowElevation = 10.dp.toPx()
+            }) {
             if (source.isVacantDesk) VacantDeskSlot(source,
                 modifier = Modifier.fillMaxWidth().height(with(density) { bounds.size.height.toDp() }))
             else SeatMapDeskCard(source, studentsMap, showThirdSeat = source.hasThirdSeat)
@@ -518,17 +548,48 @@ internal fun deskIndexUnderPointer(
     viewport: DeskBounds? = null
 ): Int? {
     if (viewport != null && !viewport.contains(pointerInRoot)) return null
-    var best: Pair<Float, Int>? = null
+    var bestDistance = Float.POSITIVE_INFINITY
+    var bestDeskIndex: Int? = null
     for (cellIndex in visibleCellIndexes) {
         val deskIndex = cells.getOrNull(cellIndex)?.index ?: continue
         val bounds = deskBounds[deskIndex] ?: continue
-        val distance = (bounds.center - pointerInRoot).getDistanceSquared()
         if (pointerInRoot.x in (bounds.position.x - tolerance)..(bounds.position.x + bounds.size.width + tolerance) &&
             pointerInRoot.y in (bounds.position.y - tolerance)..(bounds.position.y + bounds.size.height + tolerance)) {
-            if (best == null || distance < best.first) best = distance to deskIndex
+            val distance = (bounds.center - pointerInRoot).getDistanceSquared()
+            if (distance < bestDistance) {
+                bestDistance = distance
+                bestDeskIndex = deskIndex
+            }
         }
     }
-    return best?.second
+    return bestDeskIndex
+}
+
+private fun deskIndexUnderPointerForItems(
+    pointerInRoot: Offset,
+    deskBounds: Map<Int, DeskBounds>,
+    visibleItems: List<androidx.compose.foundation.lazy.grid.LazyGridItemInfo>,
+    cells: List<DeskCell>,
+    tolerance: Float,
+    viewport: DeskBounds? = null
+): Int? {
+    if (viewport != null && !viewport.contains(pointerInRoot)) return null
+    var bestDistance = Float.POSITIVE_INFINITY
+    var bestDeskIndex: Int? = null
+    for (i in visibleItems.indices) {
+        val cellIndex = visibleItems[i].index
+        val deskIndex = cells.getOrNull(cellIndex)?.index ?: continue
+        val bounds = deskBounds[deskIndex] ?: continue
+        if (pointerInRoot.x in (bounds.position.x - tolerance)..(bounds.position.x + bounds.size.width + tolerance) &&
+            pointerInRoot.y in (bounds.position.y - tolerance)..(bounds.position.y + bounds.size.height + tolerance)) {
+            val distance = (bounds.center - pointerInRoot).getDistanceSquared()
+            if (distance < bestDistance) {
+                bestDistance = distance
+                bestDeskIndex = deskIndex
+            }
+        }
+    }
+    return bestDeskIndex
 }
 
 @Composable

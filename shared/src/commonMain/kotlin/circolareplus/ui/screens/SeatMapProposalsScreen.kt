@@ -167,16 +167,15 @@ fun SeatMapProposalsScreen(
                     }
                 }
                 if (perspective == SeatMapPerspective.STUDENT) fullRow { boardDivider() }
-                itemsIndexed(cells.second, key = { index, _ -> "${selected.id}-$perspective-$index" }) { _, cell ->
-                    val itemModifier = if (AppTheme.reduceMotion) Modifier else Modifier.animateItem()
+                itemsIndexed(cells.second, key = { index, _ -> index }) { _, cell ->
                     if (cell == null) Spacer(Modifier)
                     else if (cell.value.isVacantDesk) {
-                        Box(itemModifier.fillMaxWidth().heightIn(min = 62.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxWidth().heightIn(min = 62.dp), contentAlignment = Alignment.Center) {
                             Text("F${cell.value.row + 1}C${cell.value.column + 1}\nSpazio libero",
                                 style = MaterialTheme.typography.labelSmall, color = AppTheme.TextMuted)
                         }
                     } else SeatMapDeskCard(cell.value, studentsMap, showThirdSeat = cell.value.hasThirdSeat,
-                        modifier = itemModifier, showSeatNumbers = false)
+                        showSeatNumbers = false)
                 }
                 if (perspective == SeatMapPerspective.TEACHER) fullRow { boardDivider() }
                 fullRow {

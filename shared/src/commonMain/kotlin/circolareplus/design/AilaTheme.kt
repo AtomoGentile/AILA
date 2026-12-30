@@ -12,6 +12,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import circolareplus.generated.resources.Res
 import circolareplus.generated.resources.aila_dot
@@ -162,7 +163,6 @@ private fun ailaTextStyle(size: Int, lineHeight: Int, weight: FontWeight) = Text
     lineHeightStyle = AilaLineHeightStyle
 )
 
-@Composable
 private fun ailaTypography(): Typography {
     if (AppTheme.isNothing) return Typography(
         displayLarge = ailaTextStyle(56, 64, FontWeight.Normal),
@@ -240,12 +240,19 @@ fun AilaTheme(content: @Composable () -> Unit) {
     // da sole per non perdere il primo fotogramma.
     val reduceMotion = circolareplus.platform.isReduceMotionEnabled()
     androidx.compose.runtime.SideEffect { AppTheme.reduceMotion = reduceMotion }
+    val dark = AppTheme.isDarkMode
+    val style = AppTheme.uiStyle
+    val accent = AppTheme.accent
+    val secondaryAccent = AppTheme.secondaryAccent
+    val tertiaryAccent = AppTheme.tertiaryAccent
+    val christmas = AppTheme.isChristmas
+    val colorScheme = remember(dark, style, accent, secondaryAccent, tertiaryAccent, christmas) { ailaColorScheme() }
+    val shapes = remember(dark, style, accent, secondaryAccent, tertiaryAccent, christmas) { ailaShapes() }
+    val typography = remember(dark, style, accent, secondaryAccent, tertiaryAccent, christmas) { ailaTypography() }
     MaterialTheme(
-        // Ricalcolati a ogni ricomposizione: dipendono da AppTheme.isDarkMode, che è stato di
-        // Compose e cambia dalle Impostazioni.
-        colorScheme = ailaColorScheme(),
-        shapes = ailaShapes(),
-        typography = ailaTypography()
+        colorScheme = colorScheme,
+        shapes = shapes,
+        typography = typography
     ) {
         // Liquid Glass: lo sfondo a macchie di colore dietro a tutta l'app (vedi AilaGlass.kt).
         androidx.compose.foundation.layout.Box(

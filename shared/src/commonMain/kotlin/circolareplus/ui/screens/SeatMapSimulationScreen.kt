@@ -55,6 +55,9 @@ data class SeatMapSimulationSnapshot(
     val currentAssignments: List<DeskAssignment>
 )
 
+private val MONTH_PRESETS = listOf(3, 6, 12)
+private val SIMULATION_SEAT_OPTIONS = listOf(SeatMapOptimizer.SEATS_PER_DESK_PAIR, SeatMapOptimizer.SEATS_PER_DESK_TRIO)
+
 @Composable
 fun SeatMapSimulationScreen(
     loadSnapshot: suspend () -> SeatMapSimulationSnapshot,
@@ -143,6 +146,8 @@ fun SeatMapSimulationScreen(
         result = null
         simulationJob = scope.launch {
             try {
+                var lastUiMark = kotlin.time.TimeSource.Monotonic.markNow()
+                var lastMonth = -1
                 val simResult = withContext(Dispatchers.Default) {
                     SeatMapSimulator.simulate(
                         students = snap.students,
@@ -158,10 +163,16 @@ fun SeatMapSimulationScreen(
                         seed = seed,
                         searchesPerMonth = SeatMapSimulator.DEFAULT_SEARCHES_PER_MONTH,
                         onProgress = { doneMonths, _, monthSearches, monthTotal ->
-                            withContext(Dispatchers.Main) {
-                                completedMonths = doneMonths
-                                currentMonthSearches = monthSearches
-                                totalMonthSearches = monthTotal
+                            if (doneMonths != lastMonth || monthSearches == 0 || monthSearches == monthTotal ||
+                                lastUiMark.elapsedNow().inWholeMilliseconds >= 50L
+                            ) {
+                                lastMonth = doneMonths
+                                lastUiMark = kotlin.time.TimeSource.Monotonic.markNow()
+                                withContext(Dispatchers.Main) {
+                                    completedMonths = doneMonths
+                                    currentMonthSearches = monthSearches
+                                    totalMonthSearches = monthTotal
+                                }
                             }
                         }
                     )
@@ -224,7 +235,7 @@ fun SeatMapSimulationScreen(
             verticalArrangement = Arrangement.spacedBy(AppTheme.Space12)
         ) {
             // Avviso compatto e arrotondato di modalità isolata
-            item {
+            item(key = "sim_banner") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -257,7 +268,7 @@ fun SeatMapSimulationScreen(
             }
 
             // Card 1: Orizzonte temporale e contesto
-            item {
+            item(key = "sim_horizon_card") {
                 AilaCard {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
@@ -327,7 +338,7 @@ fun SeatMapSimulationScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf(3, 6, 12).forEach { preset ->
+                            MONTH_PRESETS.forEach { preset ->
                                 val active = monthCount == preset
                                 Box(
                                     modifier = Modifier
@@ -353,7 +364,7 @@ fun SeatMapSimulationScreen(
 
             // Card 2: Disposizione aula (uguale per tutti oppure per singolo mese)
             if (activeConfig != null) {
-                item {
+                item(key = "sim_layout_card") {
                     AilaCard {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
@@ -445,13 +456,12 @@ fun SeatMapSimulationScreen(
                                 }
                             }
 
-                            val seatOptions = listOf(SeatMapOptimizer.SEATS_PER_DESK_PAIR, SeatMapOptimizer.SEATS_PER_DESK_TRIO)
                             AilaSegmentedTabs(
                                 labels = listOf("Coppie (2)", "Trii (3)"),
-                                selectedIndex = seatOptions.indexOf(activeConfig.seatsPerDesk).coerceAtLeast(0),
+                                selectedIndex = SIMULATION_SEAT_OPTIONS.indexOf(activeConfig.seatsPerDesk).coerceAtLeast(0),
                                 onSelect = { sel ->
                                     if (!isRunning) {
-                                        updateActiveConfig { it.copy(seatsPerDesk = seatOptions[sel]) }
+                                        updateActiveConfig { it.copy(seatsPerDesk = SIMULATION_SEAT_OPTIONS[sel]) }
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth()
@@ -578,7 +588,7 @@ fun SeatMapSimulationScreen(
             }
 
             // Azione principale: sempre evidente e ben separata
-            item {
+            item(key = "sim_action") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (isRunning) {
                         val monthFraction = currentMonthSearches.toFloat() / totalMonthSearches.coerceAtLeast(1)
@@ -604,7 +614,13 @@ fun SeatMapSimulationScreen(
                                         color = AppTheme.PrimaryBlue
                                     )
                                 }
-                                circolareplus.design.AilaProgressBar(progress = progress, color = AppTheme.PrimaryBlue)
+                                // Lightweight determinate bar avoids infinite wavy animation during CPU-bound simulation.
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                    color = AppTheme.PrimaryBlue,
+                                    trackColor = AppTheme.TintSlate
+                                )
                                 AilaSecondaryButton(
                                     text = "Annulla simulazione",
                                     onClick = { simulationJob?.cancel() },
@@ -642,7 +658,7 @@ fun SeatMapSimulationScreen(
                 }
 
                 if (simResult.failedMonthIndex != null) {
-                    item {
+                    item(key = "sim_failed_card") {
                         AilaCard(containerColor = AppTheme.TintRed) {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(AppTheme.Space16),
@@ -785,6 +801,7 @@ private fun SimulatedMonthCard(
                     .groupBy { it.row }
                     .entries
                     .sortedBy { it.key }
+                    .map { (row, desks) -> row to desks.sortedBy { it.column } }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 rowsGrouped.forEach { (row, desks) ->
@@ -798,7 +815,7 @@ private fun SimulatedMonthCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        desks.sortedBy { it.column }.forEach { desk ->
+                        desks.forEach { desk ->
                             val occupants = listOfNotNull(desk.studentAId, desk.studentBId, desk.studentCId)
                                 .map { id ->
                                     studentsMap[id]?.let { "${it.firstName} ${it.lastName.take(1)}.".trim() } ?: id
@@ -851,15 +868,18 @@ private fun SimulatedMonthCard(
                 )
             }
 
+            val sortedStatuses = remember(month.studentStatuses, studentsMap) {
+                month.studentStatuses.sortedBy {
+                    studentsMap[it.studentId]?.let { u -> "${u.lastName.lowercase()} ${u.firstName.lowercase()}" } ?: it.studentId
+                }
+            }
             AnimatedVisibility(
                 visible = showStudentsDetail,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    month.studentStatuses.sortedBy {
-                        studentsMap[it.studentId]?.let { u -> "${u.lastName.lowercase()} ${u.firstName.lowercase()}" } ?: it.studentId
-                    }.forEach { status ->
+                    sortedStatuses.forEach { status ->
                         val name = studentsMap[status.studentId]?.let { "${it.firstName} ${it.lastName}".trim() } ?: status.studentId
                         val doneLabel = if (status.completedRowsInCycle.isEmpty()) "ciclo azzerato"
                         else status.completedRowsInCycle.sorted().joinToString(", ") { "F${it + 1}" }

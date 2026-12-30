@@ -34,31 +34,48 @@ fun AilaResponseText(
     onComplete: () -> Unit = {}
 ) {
     val reduceMotion = AppTheme.reduceMotion
+    val liteEffects = AppTheme.liteEffects
+    val perCharReveal = animate && !reduceMotion && !liteEffects
     var visibleCharacters by rememberSaveable(responseId, text) {
-        mutableIntStateOf(if(animate && !reduceMotion) 0 else text.length)
+        mutableIntStateOf(if (perCharReveal) 0 else text.length)
     }
     var entrance by rememberSaveable(responseId, text) {
-        mutableFloatStateOf(if(animate && !reduceMotion) 0f else 1f)
+        mutableFloatStateOf(if (animate && !reduceMotion) 0f else 1f)
     }
     val completed by rememberUpdatedState(onComplete)
-    LaunchedEffect(responseId, text, animate, reduceMotion) {
-        if(!animate || reduceMotion || text.isEmpty()) {
+    LaunchedEffect(responseId, text, animate, reduceMotion, liteEffects) {
+        if (!animate || reduceMotion || text.isEmpty()) {
             visibleCharacters = text.length
             entrance = 1f
-        } else if(visibleCharacters < text.length || entrance < 1f) {
+        } else if (liteEffects) {
+            visibleCharacters = text.length
+            if (entrance < 1f) {
+                val initialEntrance = entrance
+                val start = withFrameNanos { it }
+                do {
+                    val elapsed = withFrameNanos { it } - start
+                    entrance = initialEntrance + (1f - initialEntrance) * FastOutSlowInEasing.transform((elapsed / 280_000_000f).coerceIn(0f, 1f))
+                } while (entrance < 1f)
+            }
+        } else if (visibleCharacters < text.length || entrance < 1f) {
             val initialCharacters = visibleCharacters
             val initialEntrance = entrance
             val durationNanos = ((text.length - initialCharacters).toLong() * 8L).coerceIn(360L, 2400L) * 1_000_000L
             val start = withFrameNanos { it }
+            var lastUpdateNanos = 0L
             do {
-                val elapsed = withFrameNanos { it } - start
-                val progress = (elapsed.toDouble() / durationNanos).coerceIn(0.0, 1.0)
-                var end = initialCharacters + ((text.length - initialCharacters) * progress).toInt()
-                // Never split a surrogate pair (emoji and other supplementary characters).
-                if(end in 1 until text.length && text.text[end - 1].isHighSurrogate() && text.text[end].isLowSurrogate())end++
-                visibleCharacters = end
-                entrance = initialEntrance + (1f - initialEntrance) * FastOutSlowInEasing.transform((elapsed / 320_000_000f).coerceIn(0f, 1f))
-            } while(visibleCharacters < text.length || entrance < 1f)
+                val now = withFrameNanos { it }
+                val elapsed = now - start
+                if (now - lastUpdateNanos >= 32_000_000L || elapsed >= durationNanos) {
+                    lastUpdateNanos = now
+                    val progress = (elapsed.toDouble() / durationNanos).coerceIn(0.0, 1.0)
+                    var end = initialCharacters + ((text.length - initialCharacters) * progress).toInt()
+                    // Never split a surrogate pair (emoji and other supplementary characters).
+                    if (end in 1 until text.length && text.text[end - 1].isHighSurrogate() && text.text[end].isLowSurrogate()) end++
+                    visibleCharacters = end
+                    entrance = initialEntrance + (1f - initialEntrance) * FastOutSlowInEasing.transform((elapsed / 320_000_000f).coerceIn(0f, 1f))
+                }
+            } while (visibleCharacters < text.length || entrance < 1f)
         }
         completed()
     }
@@ -93,16 +110,16 @@ fun AilaResponseText(
     )
 }
 
+private val MarkdownBulletRegex = Regex("^\\s*[-*•]\\s+(.*)$")
+private val MarkdownNumberedRegex = Regex("^\\s*(\\d+\\.)\\s+(.*)$")
+private val MarkdownHeadingRegex = Regex("^\\s*#{1,3}\\s+(.*)$")
+
 /**
  * Converte il markdown essenziale prodotto dai modelli AI (`**grassetto**`, `*corsivo*`,
  * `` `codice` ``, titoli `#`, elenchi puntati `-` / `*`) in un [AnnotatedString] pulito
  * e ben leggibile senza asterischi grezzi.
  */
 fun formatAilaMarkdown(raw: String): AnnotatedString = buildAnnotatedString {
-    val bulletRegex = Regex("^\\s*[-*•]\\s+(.*)$")
-    val numberedRegex = Regex("^\\s*(\\d+\\.)\\s+(.*)$")
-    val headingRegex = Regex("^\\s*#{1,3}\\s+(.*)$")
-
     fun AnnotatedString.Builder.appendInline(text: String) {
         var i = 0
         while (i < text.length) {
@@ -144,11 +161,13 @@ fun formatAilaMarkdown(raw: String): AnnotatedString = buildAnnotatedString {
                     }
                 }
                 else -> {
-                    val nextSpecial = listOf(
-                        text.indexOf("**", i),
-                        text.indexOf('`', i),
-                        text.indexOf('*', i)
-                    ).filter { it > i }.minOrNull() ?: text.length
+                    val idxBold = text.indexOf("**", i)
+                    val idxCode = text.indexOf('`', i)
+                    val idxItalic = text.indexOf('*', i)
+                    var nextSpecial = text.length
+                    if (idxBold > i && idxBold < nextSpecial) nextSpecial = idxBold
+                    if (idxCode > i && idxCode < nextSpecial) nextSpecial = idxCode
+                    if (idxItalic > i && idxItalic < nextSpecial) nextSpecial = idxItalic
                     append(text.substring(i, nextSpecial))
                     i = nextSpecial
                 }
@@ -179,9 +198,9 @@ fun formatAilaMarkdown(raw: String): AnnotatedString = buildAnnotatedString {
             }
             return@forEachIndexed
         }
-        val heading = headingRegex.matchEntire(line)
-        val bullet = bulletRegex.matchEntire(line)
-        val numbered = numberedRegex.matchEntire(line)
+        val heading = MarkdownHeadingRegex.matchEntire(line)
+        val bullet = MarkdownBulletRegex.matchEntire(line)
+        val numbered = MarkdownNumberedRegex.matchEntire(line)
         val prev = normalizedLines.getOrNull(idx - 1)
         when {
             heading != null -> {
@@ -195,7 +214,7 @@ fun formatAilaMarkdown(raw: String): AnnotatedString = buildAnnotatedString {
                 }
             }
             bullet != null -> {
-                if (prev != null && prev.isNotBlank() && !bulletRegex.matches(prev)) {
+                if (prev != null && prev.isNotBlank() && !MarkdownBulletRegex.matches(prev)) {
                     withStyle(ParagraphStyle(lineHeight = 6.sp)) { append("\u200B") }
                 }
                 withStyle(
@@ -209,7 +228,7 @@ fun formatAilaMarkdown(raw: String): AnnotatedString = buildAnnotatedString {
                 }
             }
             numbered != null -> {
-                if (prev != null && prev.isNotBlank() && !numberedRegex.matches(prev)) {
+                if (prev != null && prev.isNotBlank() && !MarkdownNumberedRegex.matches(prev)) {
                     withStyle(ParagraphStyle(lineHeight = 6.sp)) { append("\u200B") }
                 }
                 withStyle(

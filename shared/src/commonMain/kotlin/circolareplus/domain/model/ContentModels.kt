@@ -1,5 +1,6 @@
 package circolareplus.domain.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -9,6 +10,7 @@ enum class CircularRelevanceBadge {
     NOT_RELEVANT   // ⚪ Non sembra riguardarti (Pertinenza Bassa: altre classi, docenti, ATA)
 }
 
+@Immutable
 @Serializable
 data class Circular(
     val number: Int,
@@ -30,6 +32,7 @@ data class Circular(
  * punta altrove (un'altra pagina del sito, non un PDF diretto) e si apre nel browser di sistema
  * tramite [downloadUrl], senza anteprima né analisi.
  */
+@Immutable
 @Serializable
 data class CircularAttachment(
     val label: String,
@@ -38,6 +41,7 @@ data class CircularAttachment(
     val pdfKey: String? = null
 )
 
+@Immutable
 @Serializable
 data class CircularAiClassification(
     val circularNumber: Int,
@@ -65,6 +69,7 @@ data class CircularAiClassification(
     val modelLabel: String = "Sconosciuto"
 )
 
+@Immutable
 @Serializable
 data class ExtractedDeadline(
     val title: String,
@@ -84,6 +89,7 @@ enum class CalendarEventCategory {
     ALTRO
 }
 
+@Immutable
 @Serializable
 data class CalendarEvent(
     val id: String,
@@ -121,6 +127,7 @@ enum class ProposalOutcome {
     RIFIUTATA
 }
 
+@Immutable
 @Serializable
 data class Proposal(
     val id: String,
@@ -152,6 +159,7 @@ data class Proposal(
     val createdAt: String
 )
 
+@Immutable
 @Serializable
 data class ProposalComment(
     val id: String,
@@ -171,9 +179,11 @@ data class ProposalComment(
  * Guardia di Sicurezza scelta per la classe). La Guardia non ha un ruolo suo nell'utente: resta
  * uno studente, quindi è il server a dire se lo è.
  */
+@Immutable
 data class UnlockRequestsState(val canSign: Boolean, val requests: List<UnlockRequest>)
 
 /** Richiesta di svelamento in attesa di firme, come la vedono Rappresentanti e Guardia. */
+@Immutable
 @Serializable
 data class UnlockRequest(
     val id: String,

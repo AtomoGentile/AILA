@@ -25,6 +25,8 @@ import circolareplus.data.remote.dto.AilaBriefKind
 import circolareplus.util.ITALIAN_MONTHS
 import circolareplus.util.today
 
+private val NOTHING_HOME_CARD_SHAPE = RoundedCornerShape(24.dp)
+
 internal data class NothingHomeActions(
     val search: () -> Unit,
     val calendar: () -> Unit,
@@ -49,10 +51,15 @@ internal fun NothingHomeScreen(
     profileEntry: AilaProfileEntry? = null
 ) {
     var allBrief by remember { mutableStateOf(false) }
-    val date = today()
-    val firstCircular = briefItems.firstOrNull { it.kind == AilaBriefKind.CIRCULAR }
-    val previewItems = briefItems.take(2).let { leading ->
-        if (firstCircular != null && firstCircular !in leading) leading.take(1) + firstCircular else leading
+    val date = remember { today() }
+    val previewItems = remember(briefItems) {
+        val firstCircular = briefItems.firstOrNull { it.kind == AilaBriefKind.CIRCULAR }
+        briefItems.take(2).let { leading ->
+            if (firstCircular != null && firstCircular !in leading) leading.take(1) + firstCircular else leading
+        }
+    }
+    val hasBriefCircular = remember(briefItems, latestCircular) {
+        latestCircular != null && briefItems.any { it.kind == AilaBriefKind.CIRCULAR && it.sourceId == latestCircular.number.toString() }
     }
     Column(Modifier.fillMaxSize().background(AppTheme.BackgroundLight)
         .verticalScroll(rememberScrollState())
@@ -67,16 +74,17 @@ internal fun NothingHomeScreen(
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("Ciao, $firstName",style=nothingDisplayStyle(30,40),color=AppTheme.TextDark)
             HomeShortcutRow(actions.shortcuts)
+            val dateLabel = remember(date) { "${date.day} ${ITALIAN_MONTHS[date.month].uppercase()}" }
             Row(Modifier.heightIn(min=44.dp).clickable(role=Role.Button,onClick=actions.calendar),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.size(5.dp).background(AppTheme.PrimaryBlue,CircleShape))
                 Text("OGGI",style=MaterialTheme.typography.labelSmall,color=AppTheme.TextMuted)
-                Text("${date.day} ${ITALIAN_MONTHS[date.month].uppercase()}",style=MaterialTheme.typography.labelMedium,color=AppTheme.TextDark)
+                Text(dateLabel,style=MaterialTheme.typography.labelMedium,color=AppTheme.TextDark)
             }
         }
         // Brief and the calendar overview are alternatives, so an event isn't repeated twice.
         if(briefAllowed) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(AppTheme.CardSurface).padding(16.dp),
+            Column(Modifier.fillMaxWidth().clip(NOTHING_HOME_CARD_SHAPE).background(AppTheme.CardSurface).padding(16.dp),
                 verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Text("Per te",Modifier.weight(1f),style=nothingDisplayStyle(24,32),color=AppTheme.TextDark)
@@ -93,27 +101,41 @@ internal fun NothingHomeScreen(
                     briefItems.isEmpty() && conflicts.isEmpty() -> {
                         val event=events.firstOrNull()
                         if(event==null) Text("Sei in pari.",color=AppTheme.TextMuted,style=MaterialTheme.typography.bodyMedium)
-                        else Column(Modifier.fillMaxWidth().clickable(role=Role.Button) {actions.openEvent(event)}.padding(vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                            Text("PROSSIMO IMPEGNO",style=MaterialTheme.typography.labelSmall,color=AppTheme.TextMuted)
-                            Text(event.title,style=MaterialTheme.typography.titleMedium,color=AppTheme.TextDark)
-                            Text(circolareplus.util.formatItalianDateWithWeekday(event.date),style=MaterialTheme.typography.bodySmall,color=AppTheme.TextMuted)
+                        else {
+                            val eventDate = remember(event.date) { circolareplus.util.formatItalianDateWithWeekday(event.date) }
+                            Column(Modifier.fillMaxWidth().clickable(role=Role.Button) {actions.openEvent(event)}.padding(vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                Text("PROSSIMO IMPEGNO",style=MaterialTheme.typography.labelSmall,color=AppTheme.TextMuted)
+                                Text(event.title,style=MaterialTheme.typography.titleMedium,color=AppTheme.TextDark)
+                                Text(eventDate,style=MaterialTheme.typography.bodySmall,color=AppTheme.TextMuted)
+                            }
                         }
                     }
                 }
+                val isDark = AppTheme.isDarkMode
                 previewItems.forEachIndexed { index,item ->
                     if(index>0) Box(Modifier.fillMaxWidth().height(1.dp).background(AppTheme.Hairline))
+                    val itemLabel = remember(item.kind, item.date, item.sourceId, item.actionLabel, item.isResult) {
+                        when(item.kind) {
+                            AilaBriefKind.EVENT -> item.date?.let { circolareplus.util.formatItalianDateWithWeekday(it) } ?: "CALENDARIO"
+                            AilaBriefKind.CIRCULAR -> "CIRCOLARE N. ${item.sourceId}"
+                            AilaBriefKind.BUREAUCRACY -> nothingBriefLabel(item)
+                            else -> item.actionLabel.uppercase()
+                        }
+                    }
+                    val markerColor = remember(item.title, item.kind, subjectColorsEnabled, subjectColorOverrides, isDark) {
+                        if (subjectColorsEnabled && item.kind == AilaBriefKind.EVENT) {
+                            SubjectColors.choiceForSubject(item.title, subjectColorOverrides)?.let { choice ->
+                                if (choice.key == "black" && isDark) SubjectColors.darkBlackInk else choice.color
+                            }
+                        } else null
+                    }
                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f).clickable(role=Role.Button) {onOpenBrief(item)}.padding(vertical=8.dp),
                             verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                            if(subjectColorsEnabled && item.kind==AilaBriefKind.EVENT) {
-                                SubjectColors.choiceForSubject(item.title,subjectColorOverrides)?.let { choice ->
-                                    val marker = if (choice.key == "black" && AppTheme.isDarkMode) SubjectColors.darkBlackInk
-                                        else choice.color
-                                    Box(Modifier.size(6.dp).background(marker, CircleShape))
-                                }
+                            markerColor?.let { marker ->
+                                Box(Modifier.size(6.dp).background(marker, CircleShape))
                             }
-                            Text(when(item.kind) { AilaBriefKind.EVENT -> item.date?.let {circolareplus.util.formatItalianDateWithWeekday(it)} ?: "CALENDARIO"; AilaBriefKind.CIRCULAR -> "CIRCOLARE N. ${item.sourceId}"; AilaBriefKind.BUREAUCRACY -> nothingBriefLabel(item); else -> item.actionLabel.uppercase() },
-                                style=MaterialTheme.typography.labelSmall,color=AppTheme.TextMuted)
+                            Text(itemLabel, style=MaterialTheme.typography.labelSmall,color=AppTheme.TextMuted)
                             Text(item.title,style=MaterialTheme.typography.titleMedium,color=AppTheme.TextDark)
                         }
                         AilaIconButton("Non ora: ${item.title}",{onDismissBrief(item)}) {AppIcons.Close(Modifier.size(16.dp),it)}
@@ -121,14 +143,19 @@ internal fun NothingHomeScreen(
                 }
             }
         } else {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(AppTheme.CardSurface).padding(16.dp),
+            Column(Modifier.fillMaxWidth().clip(NOTHING_HOME_CARD_SHAPE).background(AppTheme.CardSurface).padding(16.dp),
                 verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("Prossimo impegno",style=MaterialTheme.typography.labelMedium,color=AppTheme.TextMuted)
                 val event=events.firstOrNull()
-                if(event != null) Column(Modifier.fillMaxWidth().clickable(role=Role.Button) {actions.openEvent(event)}.padding(vertical=8.dp),
-                    verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Text(event.title,style=MaterialTheme.typography.titleMedium,color=AppTheme.TextDark)
-                    Text("${circolareplus.util.formatItalianDateWithWeekday(event.date)}${event.time?.let {" · $it"}.orEmpty()}",style=MaterialTheme.typography.labelSmall,color=AppTheme.TextMuted)
+                if(event != null) {
+                    val eventDateLabel = remember(event.date, event.time) {
+                        "${circolareplus.util.formatItalianDateWithWeekday(event.date)}${event.time?.let {" · $it"}.orEmpty()}"
+                    }
+                    Column(Modifier.fillMaxWidth().clickable(role=Role.Button) {actions.openEvent(event)}.padding(vertical=8.dp),
+                        verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(event.title,style=MaterialTheme.typography.titleMedium,color=AppTheme.TextDark)
+                        Text(eventDateLabel,style=MaterialTheme.typography.labelSmall,color=AppTheme.TextMuted)
+                    }
                 } else Text(if(eventsLoading) "Caricamento…" else "Nessun impegno in programma.",color=AppTheme.TextMuted,style=MaterialTheme.typography.bodyMedium)
             }
         }
@@ -142,7 +169,7 @@ internal fun NothingHomeScreen(
                 onOpenCalendar = actions.calendar
             )
         }
-        if(latestCircular != null && (!briefAllowed || briefItems.none {it.kind==AilaBriefKind.CIRCULAR && it.sourceId==latestCircular.number.toString()})) {
+        if(latestCircular != null && (!briefAllowed || !hasBriefCircular)) {
             Column(Modifier.fillMaxWidth().clickable(role=Role.Button) {actions.openCircular(latestCircular.number)}.padding(vertical=8.dp),
                 verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Text("ULTIMA CIRCOLARE / ${latestCircular.number}",style=MaterialTheme.typography.labelSmall,color=AppTheme.TextMuted)

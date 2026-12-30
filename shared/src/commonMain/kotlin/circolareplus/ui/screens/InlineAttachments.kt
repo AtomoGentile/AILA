@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -39,39 +40,96 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Cache in memoria per evitare riscaricamenti di immagini/vocali durante lo scorrimento. */
+/**
+ * Cache LRU in memoria (budget ~24 MB) per evitare riscaricamenti durante lo scorrimento.
+ * Accesso consentito esclusivamente dal thread Main (KMP commonMain non ha `synchronized`).
+ */
 private object AttachmentMediaCache {
-    private val bytesMap = LinkedHashMap<String, ByteArray>()
-    private val bitmapMap = LinkedHashMap<String, ImageBitmap>()
-    private const val MAX_ITEMS = 24
+    private const val MAX_BYTES_BUDGET = 24L * 1024L * 1024L
 
-    fun getBytes(id: String): ByteArray? = bytesMap[id]
-    fun putBytes(id: String, bytes: ByteArray) {
-        if (bytesMap.size >= MAX_ITEMS && id !in bytesMap) {
-            bytesMap.keys.firstOrNull()?.let { bytesMap.remove(it) }
-        }
-        bytesMap[id] = bytes
+    private class CacheEntry(
+        var bytes: ByteArray? = null,
+        var bitmap: ImageBitmap? = null,
+        var estimatedBytes: Long = 0L
+    )
+
+    private val entries = LinkedHashMap<String, CacheEntry>()
+    private var totalEstimatedBytes = 0L
+
+    private fun estimateBitmapBytes(bitmap: ImageBitmap): Long =
+        bitmap.width.toLong() * bitmap.height.toLong() * 4L
+
+    private fun touch(id: String): CacheEntry? {
+        val entry = entries.remove(id) ?: return null
+        entries[id] = entry
+        return entry
     }
 
-    fun getBitmap(id: String): ImageBitmap? = bitmapMap[id]
-    fun putBitmap(id: String, bitmap: ImageBitmap) {
-        if (bitmapMap.size >= MAX_ITEMS && id !in bitmapMap) {
-            bitmapMap.keys.firstOrNull()?.let { bitmapMap.remove(it) }
+    private fun evictIfNeeded() {
+        while (totalEstimatedBytes > MAX_BYTES_BUDGET && entries.isNotEmpty()) {
+            val oldestKey = entries.keys.firstOrNull() ?: break
+            val removed = entries.remove(oldestKey) ?: break
+            totalEstimatedBytes = (totalEstimatedBytes - removed.estimatedBytes).coerceAtLeast(0L)
         }
-        bitmapMap[id] = bitmap
+    }
+
+    fun getBytes(id: String): ByteArray? = touch(id)?.bytes
+
+    fun putBytes(id: String, bytes: ByteArray) {
+        val existing = entries.remove(id)
+        if (existing != null) {
+            totalEstimatedBytes = (totalEstimatedBytes - existing.estimatedBytes).coerceAtLeast(0L)
+        }
+        val bitmap = existing?.bitmap
+        val newSize = bytes.size.toLong() + (bitmap?.let(::estimateBitmapBytes) ?: 0L)
+        if (newSize > MAX_BYTES_BUDGET) return
+        entries[id] = CacheEntry(bytes = bytes, bitmap = bitmap, estimatedBytes = newSize)
+        totalEstimatedBytes += newSize
+        evictIfNeeded()
+    }
+
+    fun removeBytes(id: String) {
+        val entry = entries[id] ?: return
+        val raw = entry.bytes ?: return
+        entry.bytes = null
+        val rawSize = raw.size.toLong()
+        entry.estimatedBytes = (entry.estimatedBytes - rawSize).coerceAtLeast(0L)
+        totalEstimatedBytes = (totalEstimatedBytes - rawSize).coerceAtLeast(0L)
+        if (entry.bitmap == null) {
+            entries.remove(id)
+        }
+    }
+
+    fun getBitmap(id: String): ImageBitmap? = touch(id)?.bitmap
+
+    fun putBitmap(id: String, bitmap: ImageBitmap) {
+        val existing = entries.remove(id)
+        if (existing != null) {
+            totalEstimatedBytes = (totalEstimatedBytes - existing.estimatedBytes).coerceAtLeast(0L)
+        }
+        // Scarta i ByteArray grezzi una volta decodificata la bitmap per non duplicare la memoria.
+        val newSize = estimateBitmapBytes(bitmap)
+        if (newSize > MAX_BYTES_BUDGET) return
+        entries[id] = CacheEntry(bytes = null, bitmap = bitmap, estimatedBytes = newSize)
+        totalEstimatedBytes += newSize
+        evictIfNeeded()
     }
 }
 
-private suspend fun loadAttachmentBytes(item: ContentAttachmentDto): ByteArray {
-    AttachmentMediaCache.getBytes(item.id)?.let { return it }
+private suspend fun fetchAttachmentBytes(item: ContentAttachmentDto): ByteArray {
     val local = AppContainer.localContents.findByRemote(item.id)
-    val bytes = if (local != null) {
+    return if (local != null) {
         AppContainer.localContents.read(local).bytes
     } else {
         check(!item.isExpired()) { "Allegato scaduto sul server." }
         AppContainer.acaRepository.downloadFromServer(item.id)
     }
-    AttachmentMediaCache.putBytes(item.id, bytes)
+}
+
+private suspend fun loadAttachmentBytes(item: ContentAttachmentDto, cacheBytes: Boolean = true): ByteArray {
+    AttachmentMediaCache.getBytes(item.id)?.let { return it }
+    val bytes = withContext(Dispatchers.Default) { fetchAttachmentBytes(item) }
+    if (cacheBytes) AttachmentMediaCache.putBytes(item.id, bytes)
     return bytes
 }
 
@@ -109,7 +167,7 @@ internal fun InlineAttachmentView(
                 catch (_: Exception) {}
             }
             val canOpen = enabled && (!item.isExpired() || local != null)
-            val sizeLabel = formatByteSize(item.bytes)
+            val sizeLabel = remember(item.bytes) { formatByteSize(item.bytes) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -161,6 +219,7 @@ private fun InlineImageAttachment(
     var minimized by rememberSaveable(item.id) { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
     var bitmap by remember(item.id) { mutableStateOf(AttachmentMediaCache.getBitmap(item.id)) }
+    var fullscreenBitmap by remember(item.id) { mutableStateOf<ImageBitmap?>(null) }
     var loading by remember(item.id) { mutableStateOf(false) }
     var error by remember(item.id) { mutableStateOf<String?>(null) }
 
@@ -169,14 +228,17 @@ private fun InlineImageAttachment(
         loading = true
         error = null
         try {
+            val cachedBytes = AttachmentMediaCache.getBytes(item.id)
             val decoded = withContext(Dispatchers.Default) {
-                val bytes = loadAttachmentBytes(item)
-                decodeImageBitmap(bytes)
+                val bytes = cachedBytes ?: fetchAttachmentBytes(item)
+                decodeImageBitmap(bytes, 960)
             }
             if (decoded != null) {
                 AttachmentMediaCache.putBitmap(item.id, decoded)
+                AttachmentMediaCache.removeBytes(item.id)
                 bitmap = decoded
             } else {
+                AttachmentMediaCache.removeBytes(item.id)
                 error = "Anteprima immagine non supportata."
             }
         } catch (e: CancellationException) {
@@ -186,6 +248,25 @@ private fun InlineImageAttachment(
         } finally {
             loading = false
         }
+    }
+
+    LaunchedEffect(fullscreen, item.id) {
+        if (!fullscreen) {
+            fullscreenBitmap = null
+            return@LaunchedEffect
+        }
+        if (item.isExpired()) return@LaunchedEffect
+        try {
+            val decoded = withContext(Dispatchers.Default) {
+                val bytes = fetchAttachmentBytes(item)
+                decodeImageBitmap(bytes)
+            }
+            if (decoded != null && fullscreen) {
+                fullscreenBitmap = decoded
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {}
     }
 
     val sizeLabel = remember(item.bytes) { formatByteSize(item.bytes) }
@@ -296,7 +377,8 @@ private fun InlineImageAttachment(
         }
     }
 
-    if (fullscreen && bitmap != null) {
+    val shownFullscreen = fullscreenBitmap ?: bitmap
+    if (fullscreen && shownFullscreen != null) {
         Dialog(
             onDismissRequest = { fullscreen = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -308,7 +390,7 @@ private fun InlineImageAttachment(
                     .windowInsetsPadding(WindowInsets.safeDrawing)
             ) {
                 Image(
-                    bitmap = bitmap!!,
+                    bitmap = shownFullscreen,
                     contentDescription = item.fileName,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize().padding(16.dp)
@@ -333,7 +415,7 @@ private fun InlineImageAttachment(
                     TextButton(onClick = {
                         scope.launch {
                             runCatching {
-                                val bytes = loadAttachmentBytes(item)
+                                val bytes = loadAttachmentBytes(item, cacheBytes = false)
                                 openContentFile(bytes, item.fileName, item.mime)
                             }
                         }
@@ -361,22 +443,6 @@ internal fun InlineAudioAttachment(
     var pendingAutoPlay by remember(item.id) { mutableStateOf(false) }
     var showTranscript by remember(item.id) { mutableStateOf(false) }
 
-    val player = rememberAudioPlayer(audioBytes, item.mime)
-
-    LaunchedEffect(audioBytes, pendingAutoPlay) {
-        if (pendingAutoPlay && audioBytes != null) {
-            pendingAutoPlay = false
-            player.togglePlayPause()
-        }
-    }
-
-    val totalMs = when {
-        player.durationMs > 0 -> player.durationMs
-        item.durationSeconds != null && item.durationSeconds > 0 -> (item.durationSeconds * 1000.0).toInt()
-        else -> 0
-    }
-    val progress = if (totalMs > 0) (player.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) else 0f
-
     val waveform = remember(item.id) {
         val seed = item.id.hashCode()
         List(30) { idx ->
@@ -386,14 +452,6 @@ internal fun InlineAudioAttachment(
     }
     val activeColor = AppTheme.PrimaryBlue
     val inactiveColor = AppTheme.TextFaint.copy(alpha = 0.38f)
-    val durationLabel = when {
-        item.isExpired() && audioBytes == null -> "Vocale scaduto"
-        player.isPlaying || player.positionMs > 0 ->
-            if (totalMs > 0) "${formatDurationMs(player.positionMs)} / ${formatDurationMs(totalMs)}"
-            else formatDurationMs(player.positionMs)
-        totalMs > 0 -> formatDurationMs(totalMs)
-        else -> "0:00"
-    }
 
     Column(
         modifier = Modifier
@@ -401,6 +459,85 @@ internal fun InlineAudioAttachment(
             .padding(vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        // Isola rememberAudioPlayer qui sotto così i tick a 5Hz di positionMs non ricompongono
+        // il contenitore esterno, la waveform o la trascrizione.
+        InlineAudioPlayerContent(
+            item = item,
+            audioBytes = audioBytes,
+            enabled = enabled,
+            loading = loading,
+            pendingAutoPlay = pendingAutoPlay,
+            onConsumeAutoPlay = { pendingAutoPlay = false },
+            onRequestLoad = {
+                loading = true
+                loadError = null
+                scope.launch {
+                    try {
+                        audioBytes = loadAttachmentBytes(item, cacheBytes = true)
+                        pendingAutoPlay = true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        loadError = e.message ?: "Impossibile caricare il vocale."
+                    } finally {
+                        loading = false
+                    }
+                }
+            },
+            waveform = waveform,
+            activeColor = activeColor,
+            inactiveColor = inactiveColor,
+            showTranscript = showTranscript,
+            onToggleTranscript = { showTranscript = !showTranscript }
+        )
+
+        loadError?.let { err ->
+            Text(err, style = MaterialTheme.typography.bodySmall, color = AppTheme.TintRedInk)
+        }
+
+        AnimatedVisibility(visible = showTranscript && !item.transcript.isNullOrBlank()) {
+            Text(
+                text = item.transcript.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = AppTheme.TextMuted,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun InlineAudioPlayerContent(
+    item: ContentAttachmentDto,
+    audioBytes: ByteArray?,
+    enabled: Boolean,
+    loading: Boolean,
+    pendingAutoPlay: Boolean,
+    onConsumeAutoPlay: () -> Unit,
+    onRequestLoad: () -> Unit,
+    waveform: List<Float>,
+    activeColor: Color,
+    inactiveColor: Color,
+    showTranscript: Boolean,
+    onToggleTranscript: () -> Unit
+) {
+    val player = rememberAudioPlayer(audioBytes, item.mime)
+
+    LaunchedEffect(audioBytes, pendingAutoPlay) {
+        if (pendingAutoPlay && audioBytes != null) {
+            onConsumeAutoPlay()
+            player.togglePlayPause()
+        }
+    }
+
+    val totalMs = when {
+        player.durationMs > 0 -> player.durationMs
+        item.durationSeconds != null && item.durationSeconds > 0 -> (item.durationSeconds * 1000.0).toInt()
+        else -> 0
+    }
+    val currentPositionMs by rememberUpdatedState(player.positionMs)
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -415,20 +552,7 @@ internal fun InlineAudioAttachment(
                         if (audioBytes != null) {
                             player.togglePlayPause()
                         } else {
-                            loading = true
-                            loadError = null
-                            scope.launch {
-                                try {
-                                    audioBytes = withContext(Dispatchers.Default) { loadAttachmentBytes(item) }
-                                    pendingAutoPlay = true
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    loadError = e.message ?: "Impossibile caricare il vocale."
-                                } finally {
-                                    loading = false
-                                }
-                            }
+                            onRequestLoad()
                         }
                     }
                     .semantics {
@@ -449,6 +573,7 @@ internal fun InlineAudioAttachment(
                         .fillMaxWidth()
                         .height(26.dp)
                 ) {
+                    val progress = if (totalMs > 0) (currentPositionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) else 0f
                     val count = waveform.size
                     val step = size.width / count.toFloat()
                     val barWidth = (step * 0.52f).coerceIn(2.dp.toPx(), 3.5.dp.toPx())
@@ -478,10 +603,11 @@ internal fun InlineAudioAttachment(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = durationLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AppTheme.TextMuted
+                    AudioDurationLabel(
+                        expiredWithoutAudio = item.isExpired() && audioBytes == null,
+                        isPlaying = player.isPlaying,
+                        totalMs = totalMs,
+                        positionMsProvider = { currentPositionMs }
                     )
                     if (!item.transcript.isNullOrBlank()) {
                         Text(
@@ -491,7 +617,7 @@ internal fun InlineAudioAttachment(
                             color = AppTheme.PrimaryBlue,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable { showTranscript = !showTranscript }
+                                .clickable(onClick = onToggleTranscript)
                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                         )
                     }
@@ -499,34 +625,52 @@ internal fun InlineAudioAttachment(
             }
         }
 
-        (loadError ?: player.error)?.let { err ->
+        player.error?.let { err ->
             Text(err, style = MaterialTheme.typography.bodySmall, color = AppTheme.TintRedInk)
-        }
-
-        AnimatedVisibility(visible = showTranscript && !item.transcript.isNullOrBlank()) {
-            Text(
-                text = item.transcript.orEmpty(),
-                style = MaterialTheme.typography.bodySmall,
-                color = AppTheme.TextMuted,
-                modifier = Modifier.padding(top = 2.dp)
-            )
         }
     }
 }
 
 @Composable
-private fun PlayGlyph(modifier: Modifier, color: Color) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.28f, h * 0.18f)
-            lineTo(w * 0.84f, h * 0.50f)
-            lineTo(w * 0.28f, h * 0.82f)
-            close()
-        }
-        drawPath(path, color = color)
+private fun AudioDurationLabel(
+    expiredWithoutAudio: Boolean,
+    isPlaying: Boolean,
+    totalMs: Int,
+    positionMsProvider: () -> Int
+) {
+    val positionMs = positionMsProvider()
+    val durationLabel = when {
+        expiredWithoutAudio -> "Vocale scaduto"
+        isPlaying || positionMs > 0 ->
+            if (totalMs > 0) "${formatDurationMs(positionMs)} / ${formatDurationMs(totalMs)}"
+            else formatDurationMs(positionMs)
+        totalMs > 0 -> formatDurationMs(totalMs)
+        else -> "0:00"
     }
+    Text(
+        text = durationLabel,
+        style = MaterialTheme.typography.labelSmall,
+        color = AppTheme.TextMuted
+    )
+}
+
+@Composable
+private fun PlayGlyph(modifier: Modifier, color: Color) {
+    Spacer(
+        modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val path = Path().apply {
+                moveTo(w * 0.28f, h * 0.18f)
+                lineTo(w * 0.84f, h * 0.50f)
+                lineTo(w * 0.28f, h * 0.82f)
+                close()
+            }
+            onDrawBehind {
+                drawPath(path, color = color)
+            }
+        }
+    )
 }
 
 @Composable

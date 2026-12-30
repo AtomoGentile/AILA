@@ -70,7 +70,9 @@ internal fun CalendarConflictGlyph(
     onOpenEvent: (CalendarEvent) -> Unit,
     onOpenCalendar: () -> Unit
 ) {
-    val minute by produceState(currentTimeMillis() / 60_000L) {
+    val hasConflicts = conflicts.isNotEmpty()
+    val minute by produceState(currentTimeMillis() / 60_000L, hasConflicts) {
+        if (!hasConflicts) return@produceState
         while (true) {
             val now = currentTimeMillis()
             value = now / 60_000L
@@ -79,12 +81,12 @@ internal fun CalendarConflictGlyph(
     }
     val relevant = remember(conflicts, minute) { currentGlyphConflicts(conflicts, today(), nowMinutesOfDay()) }
     val byDate = remember(relevant) { relevant.groupBy { it.date } }
-    val hasConfirmed = relevant.any { it.kind == CalendarConflictKind.OVERLAP }
     val confirmedKeys = remember(relevant) {
         relevant.filter { it.kind == CalendarConflictKind.OVERLAP }.mapTo(mutableSetOf()) {
             ConflictKey(it.date, listOf(it.first.id, it.second.id).sorted())
         }
     }
+    val hasConfirmed = confirmedKeys.isNotEmpty()
     val hardware = LocalNothingGlyph.current
     val signalEnabled = NothingExperience.preferences.conflictLights && hardware.ready &&
         homeVisible && AppForeground.isForeground

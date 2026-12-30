@@ -19,6 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import circolareplus.data.ClassSchedule
 
+private val LESSON_HOUR_OPTIONS = listOf(ClassSchedule.SHORT_DAY, ClassSchedule.LONG_DAY)
+
 /**
  * Scelta delle ore di lezione al giorno della classe: "5 ore (8-13)" o "6 ore (8-14)". [selected]
  * e' `null` finche' non si sceglie (alla registrazione la scelta e' obbligatoria: nessun valore
@@ -35,7 +37,7 @@ fun LessonHoursPicker(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(AppTheme.Space8)
     ) {
-        listOf(ClassSchedule.SHORT_DAY, ClassSchedule.LONG_DAY).forEach { hours ->
+        LESSON_HOUR_OPTIONS.forEach { hours ->
             val isSelected = selected == hours
             val shape = AppTheme.PickerShape
             Box(

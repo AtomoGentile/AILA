@@ -71,24 +71,39 @@ internal fun NothingSeatMapContent(assignments: List<DeskAssignment>, studentsMa
                 Modifier.weight(1f).fillMaxWidth().padding(horizontal=20.dp)
                     .padding(bottom = if (perspective == SeatMapPerspective.TEACHER) 0.dp else 16.dp + LocalBottomBarPadding.current)
             ) {
-                val columns=cells.first.coerceAtLeast(1)
+                val columns = cells.first.coerceAtLeast(1)
+                val rows = remember(cells, columns) { cells.second.chunked(columns) }
                 Box(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)).background(AppTheme.TrackFill)
                     .verticalScroll(rememberScrollState())) {
                     Column(Modifier.fillMaxWidth().padding(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        cells.second.chunked(columns).forEach { row ->
-                            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        rows.forEach { row ->
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 row.forEach { cell ->
-                                    if(cell==null || cell.value.isVacantDesk) Box(Modifier.weight(1f).fillMaxHeight())
+                                    if(cell==null || cell.value.isVacantDesk) Box(Modifier.weight(1f))
                                     else {
                                         val desk=cell.value
                                         val requester=remember(desk.row,desk.column) {BringIntoViewRequester()}
-                                        val active=focusedStudentId != null && focusedStudentId in listOf(desk.studentAId,desk.studentBId,desk.studentCId)
+                                        val third = desk.hasThirdSeat
+                                        val focusedSeatIndex = when {
+                                            focusedStudentId == null -> -1
+                                            desk.studentAId == focusedStudentId -> 0
+                                            desk.studentBId == focusedStudentId -> 1
+                                            third && desk.studentCId == focusedStudentId -> 2
+                                            else -> -1
+                                        }
+                                        val active = focusedSeatIndex >= 0
                                         LaunchedEffect(active) {if(active) {withFrameNanos {};requester.bringIntoView()}}
-                                        SeatMapDeskCard(desk,studentsMap,desk.hasThirdSeat,
-                                            Modifier.weight(1f).fillMaxHeight().bringIntoViewRequester(requester)
+                                        SeatMapDeskCard(
+                                            desk = desk,
+                                            studentsMap = studentsMap,
+                                            showThirdSeat = third,
+                                            modifier = Modifier.weight(1f).bringIntoViewRequester(requester)
                                                 .clickable(role=Role.Button) {detail=desk}
                                                 .semantics {contentDescription="Dettaglio banco F${desk.row+1}C${desk.column+1}"},
-                                            focusedStudentId=focusedStudentId)
+                                            canFocus = true,
+                                            isFocusedDesk = active,
+                                            focusedSeatIndex = focusedSeatIndex
+                                        )
                                     }
                                 }
                             }
@@ -121,14 +136,21 @@ internal fun NothingSeatMapContent(assignments: List<DeskAssignment>, studentsMa
 @Composable
 internal fun NothingDeskCard(desk: DeskAssignment, students: Map<String,User>, third: Boolean,
     focusedId: String?, numbers: Boolean, modifier: Modifier) {
-    val ids=if(third) listOf(desk.studentAId,desk.studentBId,desk.studentCId) else listOf(desk.studentAId,desk.studentBId)
-    val focused=focusedId != null && focusedId in ids
+    val seatCount = if (third) 3 else 2
+    val focused = focusedId != null && (
+        desk.studentAId == focusedId || desk.studentBId == focusedId || (third && desk.studentCId == focusedId)
+    )
     val shape=RoundedCornerShape(14.dp)
     Column(modifier.fillMaxWidth().clip(shape).background(AppTheme.CardSurface)
         .border(if(focused)2.dp else 1.dp,if(focused)AppTheme.PrimaryBlue else AppTheme.Hairline,shape)
         .padding(8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Text("F${desk.row+1} · C${desk.column+1}"+(if(third) " / 3" else ""),style=MaterialTheme.typography.labelSmall,color=AppTheme.TextMuted)
-        ids.forEachIndexed { index,id ->
+        for (index in 0 until seatCount) {
+            val id = when (index) {
+                0 -> desk.studentAId
+                1 -> desk.studentBId
+                else -> desk.studentCId
+            }
             val active=id != null && id==focusedId
             val ink=if(active)AppTheme.BackgroundLight else AppTheme.TextDark
             if(index>0) Box(Modifier.fillMaxWidth().height(1.dp).background(AppTheme.Hairline))

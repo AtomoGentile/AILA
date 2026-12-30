@@ -2,10 +2,10 @@ package circolareplus.platform
 
 import androidx.compose.runtime.*
 import kotlinx.coroutines.delay
-import kotlin.io.encoding.Base64
-import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
+import kotlin.wasm.unsafe.wasmMemory
+import kotlin.wasm.unsafe.withScopedMemoryAllocator
 
-@OptIn(ExperimentalEncodingApi::class)
 @Composable
 actual fun rememberAudioPlayer(bytes: ByteArray?, mime: String): AudioPlayerState {
     var isPlaying by remember(bytes) { mutableStateOf(false) }
@@ -38,9 +38,9 @@ actual fun rememberAudioPlayer(bytes: ByteArray?, mime: String): AudioPlayerStat
     fun ensureHandle(): JsAny? {
         handle?.let { return it }
         val data = bytes ?: return null
-        val b64 = Base64.encode(data)
         return runCatching {
-            webAudioCreate(b64, mime.ifBlank { "audio/mp4" }).also { handle = it }
+            val arr = data.toAudioUint8Array()
+            webAudioCreateFromBytes(arr, mime.ifBlank { "audio/mp4" }).also { handle = it }
         }.getOrElse {
             error = "Audio non riproducibile."
             null
@@ -73,10 +73,34 @@ actual fun rememberAudioPlayer(bytes: ByteArray?, mime: String): AudioPlayerStat
     )
 }
 
-private fun webAudioCreate(base64: String, mime: String): JsAny = js(
-    "(function(){ var bin = atob(base64); var arr = new Uint8Array(bin.length); " +
-        "for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i); " +
-        "var url = URL.createObjectURL(new Blob([arr], { type: mime })); " +
+private const val AUDIO_COPY_CHUNK = 64 * 1024
+
+@OptIn(UnsafeWasmMemoryApi::class)
+private fun ByteArray.toAudioUint8Array(): JsAny {
+    val source = this
+    val target = newAudioUint8Array(source.size)
+    var offset = 0
+    while (offset < source.size) {
+        val length = minOf(AUDIO_COPY_CHUNK, source.size - offset)
+        val start = offset
+        withScopedMemoryAllocator { allocator ->
+            val pointer = allocator.allocate(length)
+            for (i in 0 until length) (pointer + i).storeByte(source[start + i])
+            copyAudioFromWasm(wasmMemory, target, start, pointer.address.toInt(), length)
+        }
+        offset += length
+    }
+    return target
+}
+
+private fun copyAudioFromWasm(memory: JsAny, target: JsAny, targetOffset: Int, address: Int, length: Int) {
+    js("target.set(new Uint8Array(memory.buffer, address, length), targetOffset)")
+}
+
+private fun newAudioUint8Array(size: Int): JsAny = js("new Uint8Array(size)")
+
+private fun webAudioCreateFromBytes(bytes: JsAny, mime: String): JsAny = js(
+    "(function(){ var url = URL.createObjectURL(new Blob([bytes], { type: mime })); " +
         "var audio = new Audio(url); return { audio: audio, url: url }; })()"
 )
 

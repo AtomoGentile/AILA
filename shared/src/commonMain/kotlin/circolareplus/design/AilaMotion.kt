@@ -69,7 +69,7 @@ import kotlinx.coroutines.delay
 @Suppress("UNUSED_PARAMETER")
 @Composable
 fun Modifier.ailaAppear(index: Int = 0, enabled: Boolean = true): Modifier {
-    if (!AppTheme.isNothing || !enabled || AppTheme.reduceMotion) return this
+    if (!AppTheme.isNothing || !enabled || AppTheme.reduceMotion || AppTheme.liteEffects) return this
     val reveal = remember { Animatable(0f) }
     LaunchedEffect(Unit) { reveal.animateTo(1f, tween(180, delayMillis = index.coerceIn(0,3)*24)) }
     return graphicsLayer { alpha = reveal.value; translationY = (1f-reveal.value)*6.dp.toPx() }
@@ -130,12 +130,16 @@ fun Modifier.ailaBreathe(): Modifier {
             delay(1100)
         }
     }
-    val scale by animateFloatAsState(
+    val scale = animateFloatAsState(
         targetValue = if (expanded) 1.06f else 0.97f,
         animationSpec = tween(durationMillis = 1100),
         label = "ailaBreathe"
     )
-    return this.graphicsLayer { scaleX = scale; scaleY = scale }
+    return this.graphicsLayer {
+        val s = scale.value
+        scaleX = s
+        scaleY = s
+    }
 }
 
 /**
@@ -236,12 +240,13 @@ fun Modifier.ailaGlassOverlay(
 ): Modifier {
     val isPressed by interactionSource.collectIsPressedAsState()
     val reduceMotion = AppTheme.reduceMotion
+    val liteEffects = AppTheme.liteEffects
 
     // Punto del tocco: il colore parte da lì, non dal centro — così sembra davvero "arrivare"
     // da dove hai messo il dito invece di comparire uniforme su tutto il pulsante.
     var pressPosition by remember { mutableStateOf(Offset.Zero) }
-    LaunchedEffect(interactionSource, reduceMotion) {
-        if (reduceMotion) return@LaunchedEffect
+    LaunchedEffect(interactionSource, reduceMotion, liteEffects) {
+        if (reduceMotion || liteEffects) return@LaunchedEffect
         interactionSource.interactions.collect { interaction ->
             if (interaction is PressInteraction.Press) {
                 pressPosition = interaction.pressPosition
@@ -251,7 +256,7 @@ fun Modifier.ailaGlassOverlay(
 
     // Il raggio cresce finché resta premuto (il colore "riempie" il pulsante) e si ritira un po'
     // più lentamente al rilascio, invece di un velo fisso che compare e basta.
-    val fillProgress by animateFloatAsState(
+    val fillProgress = animateFloatAsState(
         targetValue = if (isPressed && enabled) 1f else 0f,
         // Rapido: il vetro deve rispondere subito al dito (prima 260 ms, sembrava in ritardo).
         animationSpec = ailaFadeSpec(if (isPressed) 120 else 240),
@@ -260,9 +265,10 @@ fun Modifier.ailaGlassOverlay(
 
     return this.drawWithContent {
         drawContent()
-        if (fillProgress > 0f) {
-            if (reduceMotion) {
-                drawRect(color = tint, alpha = 0.24f * fillProgress)
+        val p = fillProgress.value
+        if (p > 0f) {
+            if (reduceMotion || liteEffects) {
+                drawRect(color = tint, alpha = 0.24f * p)
                 return@drawWithContent
             }
             // Raggio che a progress=1 copre l'angolo più lontano dal punto di tocco, quindi il
@@ -270,18 +276,16 @@ fun Modifier.ailaGlassOverlay(
             val dx = maxOf(pressPosition.x, size.width - pressPosition.x)
             val dy = maxOf(pressPosition.y, size.height - pressPosition.y)
             val maxRadius = kotlin.math.sqrt(dx * dx + dy * dy)
+            val radius = (maxRadius * p).coerceAtLeast(1f)
             drawCircle(
-                color = tint.copy(alpha = tint.alpha * 0.4f * fillProgress),
-                radius = (maxRadius * fillProgress).coerceAtLeast(1f),
+                color = tint.copy(alpha = tint.alpha * 0.4f * p),
+                radius = radius,
                 center = pressPosition
             )
+            // Soft inner translucent circle instead of per-frame Brush.radialGradient allocation.
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(tint.copy(alpha = tint.alpha * 0.55f * fillProgress), tint.copy(alpha = 0f)),
-                    center = pressPosition,
-                    radius = (maxRadius * fillProgress).coerceAtLeast(1f)
-                ),
-                radius = (maxRadius * fillProgress).coerceAtLeast(1f),
+                color = tint.copy(alpha = tint.alpha * 0.22f * p),
+                radius = (radius * 0.6f).coerceAtLeast(1f),
                 center = pressPosition
             )
         }

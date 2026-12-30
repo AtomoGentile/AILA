@@ -163,7 +163,10 @@ internal fun EventSubjectAutocomplete(
 ) {
     var focused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
-    val matches = lessons.filter { value.isBlank() || it.subject.contains(value.trim(), ignoreCase = true) }
+    val matches = remember(lessons, value) {
+        val trimmed = value.trim()
+        lessons.filter { trimmed.isEmpty() || it.subject.contains(trimmed, ignoreCase = true) }
+    }
     Column(modifier) {
         EventFormTextField(
             value, onValueChange, label = "Materia (facoltativa)", placeholder = "Es. Inglese",

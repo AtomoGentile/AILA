@@ -22,12 +22,12 @@ internal fun NothingPollContent(subject: String, slots: List<SlotUiItem>, bonus:
     onClose: ()->Unit, onDelete: ()->Unit) {
     var help by remember {mutableStateOf(false)}
     var menu by remember {mutableStateOf(false)}
-    val voted=slots.count {it.currentVote != null}
-    val darkRedLeft=2-slots.count {it.currentVote==InterrogationVoteType.DARK_RED}
+    val voted = remember(slots) { slots.count { it.currentVote != null } }
+    val darkRedLeft = remember(slots) { 2 - slots.count { it.currentVote == InterrogationVoteType.DARK_RED } }
     LazyColumn(Modifier.fillMaxSize().background(AppTheme.BackgroundLight),
         contentPadding=PaddingValues(start=20.dp,end=20.dp,top=8.dp,bottom=24.dp+LocalBottomBarPadding.current),
         verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        item {
+        item(key = "nothing_poll_header", contentType = "header") {
             Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     Text(subject,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,color=AppTheme.TextDark)
@@ -50,11 +50,11 @@ internal fun NothingPollContent(subject: String, slots: List<SlotUiItem>, bonus:
                 Spacer(Modifier.height(4.dp))
             }
         }
-        if(slots.isEmpty()) item { AilaEmptyState("Nessuna data proposta","Le date compariranno qui quando verranno aggiunte al sondaggio.") }
-        items(slots,key={it.slotId}) {slot ->
+        if(slots.isEmpty()) item(key = "nothing_poll_empty", contentType = "empty") { AilaEmptyState("Nessuna data proposta","Le date compariranno qui quando verranno aggiunte al sondaggio.") }
+        items(slots, key = { it.slotId }, contentType = { "slot" }) { slot ->
             SlotRowItem(slot,darkRedLeft,canVote && !submitted && !expired && !submitting,{onVote(slot.slotId,it)})
         }
-        if(canVote) item {
+        if(canVote) item(key = "nothing_poll_submit", contentType = "submit") {
             Column(Modifier.fillMaxWidth().padding(top=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 when {
                     expired -> Text(if(submitted) "Scelte inviate. Il sondaggio è chiuso." else "Il sondaggio è chiuso.",style=MaterialTheme.typography.bodyMedium,color=AppTheme.TextMuted)

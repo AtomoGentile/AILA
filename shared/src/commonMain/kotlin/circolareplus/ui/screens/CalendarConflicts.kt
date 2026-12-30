@@ -1,5 +1,6 @@
 package circolareplus.ui.screens
 
+import circolareplus.ai.LessonHourRange
 import circolareplus.ai.LessonHours
 import circolareplus.domain.model.CalendarEvent
 import circolareplus.domain.model.CalendarEventCategory.INTERROGAZIONE
@@ -19,6 +20,13 @@ internal data class CalendarConflict(
     val kind: CalendarConflictKind
 )
 
+private class ParsedConflictEvent(
+    val event: CalendarEvent,
+    val clockMinutes: Int?,
+    val lessonHours: LessonHourRange?,
+    val clockLessonHour: Int?
+)
+
 internal fun calendarConflicts(events: List<CalendarEvent>): List<CalendarConflict> {
     val byDate = events.asSequence()
         .filter { it.isRelevantToMe != false }
@@ -27,29 +35,38 @@ internal fun calendarConflicts(events: List<CalendarEvent>): List<CalendarConfli
 
     return buildList {
         for ((date, sameDay) in byDate.entries.sortedBy { it.key }) {
-            for ((index, first) in sameDay.withIndex()) {
-                for (secondIndex in index + 1 until sameDay.size) {
-                    val second = sameDay[secondIndex]
-                    if (first.id == second.id) continue
+            if (sameDay.size < 2) continue
+            val parsed = sameDay.map { event ->
+                val time = event.time.orEmpty()
+                val clock = if (time.isNotEmpty()) parseTimeToMinutes(time) else null
+                val hours = if (time.isNotEmpty()) LessonHours.parse(time, LessonHours.MAX) else null
+                val clockHour = if (clock != null) {
+                    LessonHours.fromClock(time.split(':').take(2).joinToString(":"), LessonHours.MAX)
+                } else null
+                ParsedConflictEvent(event, clock, hours, clockHour)
+            }
+            for (index in parsed.indices) {
+                val first = parsed[index]
+                for (secondIndex in index + 1 until parsed.size) {
+                    val second = parsed[secondIndex]
+                    if (first.event.id == second.event.id) continue
                     val kind = conflictKind(first, second) ?: continue
-                    add(CalendarConflict(date, first, second, kind))
+                    add(CalendarConflict(date, first.event, second.event, kind))
                 }
             }
         }
     }
 }
 
-private fun conflictKind(first: CalendarEvent, second: CalendarEvent): CalendarConflictKind? {
-    val firstTime = first.time.orEmpty()
-    val secondTime = second.time.orEmpty()
-    val firstClock = parseTimeToMinutes(firstTime)
-    val secondClock = parseTimeToMinutes(secondTime)
+private fun conflictKind(first: ParsedConflictEvent, second: ParsedConflictEvent): CalendarConflictKind? {
+    val firstClock = first.clockMinutes
+    val secondClock = second.clockMinutes
     if (firstClock != null && secondClock != null) {
         return CalendarConflictKind.OVERLAP.takeIf { firstClock == secondClock }
     }
 
-    val firstHours = LessonHours.parse(firstTime, LessonHours.MAX)
-    val secondHours = LessonHours.parse(secondTime, LessonHours.MAX)
+    val firstHours = first.lessonHours
+    val secondHours = second.lessonHours
     if (firstHours != null && secondHours != null) {
         return CalendarConflictKind.OVERLAP.takeIf { firstHours.from <= secondHours.to && secondHours.from <= firstHours.to }
     }
@@ -57,15 +74,11 @@ private fun conflictKind(first: CalendarEvent, second: CalendarEvent): CalendarC
     val hours = firstHours ?: secondHours
     val clock = if (firstHours != null) secondClock else firstClock
     if (hours != null && clock != null) {
-        val clockHour = LessonHours.fromClock(
-            if (firstHours != null) secondTime.split(':').take(2).joinToString(":")
-            else firstTime.split(':').take(2).joinToString(":"),
-            LessonHours.MAX
-        ) ?: return null
+        val clockHour = (if (firstHours != null) second.clockLessonHour else first.clockLessonHour) ?: return null
         return CalendarConflictKind.POSSIBLE.takeIf { clockHour in hours.from..hours.to }
     }
 
-    val circularAndExam = (first.circularNumber != null && second.category == INTERROGAZIONE) ||
-        (second.circularNumber != null && first.category == INTERROGAZIONE)
+    val circularAndExam = (first.event.circularNumber != null && second.event.category == INTERROGAZIONE) ||
+        (second.event.circularNumber != null && first.event.category == INTERROGAZIONE)
     return CalendarConflictKind.SAME_DAY.takeIf { circularAndExam }
 }

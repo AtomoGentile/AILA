@@ -17,6 +17,7 @@ internal class CalendarMorphState(initialTimetable: Boolean = false) {
         private set
     var timetable by mutableStateOf(initialTimetable)
         private set
+    private val animatable = Animatable(if (initialTimetable) 1f else 0f)
     private var settling: Job? = null
     private var dragOrigin = initialTimetable
 
@@ -37,13 +38,15 @@ internal class CalendarMorphState(initialTimetable: Boolean = false) {
         val destination = if (toTimetable) 1f else 0f
         if (reduceMotion) { progress = destination; return }
         settling = scope.launch {
-            Animatable(progress).animateTo(destination, spring(dampingRatio = 1f, stiffness = 550f)) {
+            animatable.snapTo(progress)
+            animatable.animateTo(destination, settleSpring) {
                 progress = value.coerceIn(0f, 1f)
             }
         }
     }
 
     companion object {
+        private val settleSpring = spring<Float>(dampingRatio = 1f, stiffness = 550f)
         // Restore a stable destination, never a half-drag after recreation.
         val saver = Saver<CalendarMorphState, Boolean>(save = { it.timetable }, restore = { CalendarMorphState(it) })
     }

@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -37,11 +38,23 @@ import kotlin.math.roundToInt
 @Composable
 fun Modifier.nothingPressFeedback(source: MutableInteractionSource): Modifier {
     val pressed by source.collectIsPressedAsState()
-    val opacity by animateFloatAsState(if (pressed) .76f else 1f,
-        animationSpec = tween(if (AppTheme.reduceMotion) 0 else if(pressed) 70 else 150), label = "nothingPress")
-    val scale by animateFloatAsState(if(pressed) .98f else 1f,
-        animationSpec = tween(if(AppTheme.reduceMotion) 0 else 150), label = "nothingPressScale")
-    return graphicsLayer { alpha = opacity; scaleX = scale; scaleY = scale }
+    val animMs = if (AppTheme.reduceMotion || AppTheme.liteEffects) 0 else 150
+    val opacity = animateFloatAsState(
+        if (pressed) .76f else 1f,
+        animationSpec = tween(if (pressed && animMs > 0) 70 else animMs),
+        label = "nothingPress"
+    )
+    val scale = animateFloatAsState(
+        if (pressed) .98f else 1f,
+        animationSpec = tween(animMs),
+        label = "nothingPressScale"
+    )
+    return graphicsLayer {
+        alpha = opacity.value
+        val s = scale.value
+        scaleX = s
+        scaleY = s
+    }
 }
 
 @Composable
@@ -118,12 +131,12 @@ fun AilaIconControl(onClick: () -> Unit, modifier: Modifier = Modifier, enabled:
 
 @Composable
 fun NothingToggle(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val position by animateDpAsState(if(checked) 28.dp else 4.dp, tween(if(AppTheme.reduceMotion) 0 else 160), label = "nothingToggle")
-    Box(modifier.size(56.dp,48.dp).toggleable(checked,enabled = enabled,role = Role.Switch,onValueChange = onChange), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(56.dp,32.dp).clip(CircleShape).background(if(checked) AppTheme.TextDark else AppTheme.TrackFill)
-            .border(1.dp,if(checked) AppTheme.TextDark else AppTheme.FieldOutline,CircleShape)) {
-            Box(Modifier.offset(x = position,y = 4.dp).size(24.dp).background(if(checked) AppTheme.BackgroundLight else AppTheme.TextMuted,CircleShape), contentAlignment = Alignment.Center) {
-                if(checked) Box(Modifier.size(4.dp).background(AppTheme.PrimaryBlue,CircleShape))
+    val position = animateDpAsState(if (checked) 28.dp else 4.dp, tween(if (AppTheme.reduceMotion || AppTheme.liteEffects) 0 else 160), label = "nothingToggle")
+    Box(modifier.size(56.dp, 48.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(56.dp, 32.dp).clip(CircleShape).background(if (checked) AppTheme.TextDark else AppTheme.TrackFill)
+            .border(1.dp, if (checked) AppTheme.TextDark else AppTheme.FieldOutline, CircleShape)) {
+            Box(Modifier.offset { IntOffset(position.value.roundToPx(), 4.dp.roundToPx()) }.size(24.dp).background(if (checked) AppTheme.BackgroundLight else AppTheme.TextMuted, CircleShape), contentAlignment = Alignment.Center) {
+                if (checked) Box(Modifier.size(4.dp).background(AppTheme.PrimaryBlue, CircleShape))
             }
         }
     }

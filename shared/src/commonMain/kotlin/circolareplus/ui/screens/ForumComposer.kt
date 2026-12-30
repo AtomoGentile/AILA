@@ -140,14 +140,22 @@ internal fun ForumNewQuestionSheet(title: String, question: String, anonymous: B
                 }
             }
             error?.let { Text(it,color=AppTheme.TintRedInk,style=MaterialTheme.typography.bodySmall) }
-            circolareplus.design.AilaActionButton(onClick=onPublish,enabled=!busy&&accepted&&title.trim().length in 1..180&&(question.trim().length in 1..12000||attachments.isNotEmpty()),
-                modifier=Modifier.fillMaxWidth().then(if (AppTheme.isGlass) Modifier.ailaGlassSurface(RoundedCornerShape(20.dp),
-                    tint = if (!busy && accepted && title.trim().length in 1..180 && (question.trim().length in 1..12000||attachments.isNotEmpty()))
-                        AppTheme.PrimaryBlue.copy(alpha = .18f) else null) else Modifier),
+            val canPublish = !busy && accepted && title.trim().length in 1..180 && (question.trim().length in 1..12000 || attachments.isNotEmpty())
+            circolareplus.design.AilaActionButton(
+                onClick = onPublish,
+                enabled = canPublish,
+                modifier = Modifier.fillMaxWidth().then(
+                    if (AppTheme.isGlass) Modifier.ailaGlassSurface(
+                        RoundedCornerShape(20.dp),
+                        tint = if (canPublish) AppTheme.PrimaryBlue.copy(alpha = .18f) else null
+                    ) else Modifier
+                ),
                 colors = if (AppTheme.isGlass) ButtonDefaults.buttonColors(containerColor = Color.Transparent,
                     contentColor = AppTheme.PrimaryBlue, disabledContainerColor = Color.Transparent,
                     disabledContentColor = AppTheme.TextFaint) else ButtonDefaults.buttonColors(),
-                shape=RoundedCornerShape(20.dp),contentPadding=PaddingValues(16.dp)) {
+                shape = RoundedCornerShape(20.dp),
+                contentPadding = PaddingValues(16.dp)
+            ) {
                 if(busy) { circolareplus.design.AilaCircularProgress(Modifier.size(18.dp),strokeWidth=2.dp);Spacer(Modifier.width(8.dp)) }
                 Text(if(busy) "Pubblicazione…" else "Pubblica nella classe")
             }

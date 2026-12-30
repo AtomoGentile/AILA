@@ -24,7 +24,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -340,9 +343,9 @@ fun PollsScreen(
                     verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)
                 ) {
                     if (slots.isEmpty()) {
-                        item { emptyState() }
+                        item(key = "poll_empty", contentType = "empty") { emptyState() }
                     }
-                    itemsIndexed(slots, key = { _, slot -> slot.slotId }) { index, slot ->
+                    itemsIndexed(slots, key = { _, slot -> slot.slotId }, contentType = { _, _ -> "slot" }) { index, slot ->
                         SlotRowItem(
                             slot = slot,
                             darkRedLeft = MAX_DARK_RED - darkRedCount,
@@ -352,7 +355,7 @@ fun PollsScreen(
                         )
                     }
                     // In fondo alla pagina, dopo l'ultima data (non una barra fissa sotto la lista).
-                    if (canVote) item { PollSubmitBar(
+                    if (canVote) item(key = "poll_submit", contentType = "submit") { PollSubmitBar(
                             isSubmitted = isSubmitted,
                             allVoted = slots.isNotEmpty() && votedCount == slots.size,
                             missing = slots.size - votedCount,
@@ -375,22 +378,22 @@ fun PollsScreen(
             verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)
         ) {
             if (isRepresentative) {
-                item { managementCard() }
+                item(key = "poll_management", contentType = "management") { managementCard() }
             }
             if (!canVote) {
-                item { notForYouCard() }
+                item(key = "poll_not_for_you", contentType = "notice") { notForYouCard() }
             }
-            item { howItWorksCard() }
+            item(key = "poll_help", contentType = "help") { howItWorksCard() }
 
             if (sacrificeBonus > 0) {
-                item { bonusCard() }
+                item(key = "poll_bonus", contentType = "bonus") { bonusCard() }
             }
 
             if (slots.isEmpty()) {
-                item { emptyState() }
+                item(key = "poll_empty", contentType = "empty") { emptyState() }
             }
 
-            itemsIndexed(slots, key = { _, slot -> slot.slotId }) { index, slot ->
+            itemsIndexed(slots, key = { _, slot -> slot.slotId }, contentType = { _, _ -> "slot" }) { index, slot ->
                 SlotRowItem(
                     slot = slot,
                     darkRedLeft = MAX_DARK_RED - darkRedCount,
@@ -400,7 +403,7 @@ fun PollsScreen(
                 )
             }
             // In fondo alla pagina, dopo l'ultima data (non una barra fissa sotto la lista).
-            if (canVote) item { PollSubmitBar(
+            if (canVote) item(key = "poll_submit", contentType = "submit") { PollSubmitBar(
                             isSubmitted = isSubmitted,
                             allVoted = slots.isNotEmpty() && votedCount == slots.size,
                             missing = slots.size - votedCount,
@@ -442,11 +445,17 @@ private fun PollProgressHeader(
         }
         return
     }
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = ailaMoveSpec(AilaDuration.Slow),
-        label = "pollProgress"
-    )
+    val targetProgress = progress.coerceIn(0f, 1f)
+    val barColor = if (isSubmitted) AppTheme.PollGreen else AppTheme.PrimaryBlue
+    val progressState = if (AppTheme.reduceMotion || AppTheme.liteEffects) {
+        rememberUpdatedState(targetProgress)
+    } else {
+        animateFloatAsState(
+            targetValue = targetProgress,
+            animationSpec = ailaMoveSpec(AilaDuration.Slow),
+            label = "pollProgress"
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -482,15 +491,17 @@ private fun PollProgressHeader(
                 .height(7.dp)
                 .clip(CircleShape)
                 .background(AppTheme.TintSlate)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(animatedProgress)
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(if (isSubmitted) AppTheme.PollGreen else AppTheme.PrimaryBlue)
-            )
-        }
+                .drawBehind {
+                    val p = progressState.value
+                    if (p > 0f) {
+                        drawRoundRect(
+                            color = barColor,
+                            size = Size(size.width * p, size.height),
+                            cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                        )
+                    }
+                }
+        )
 
         // Seconda riga: a che punto è la classe e quanto tempo resta. Serve a capire perché
         // l'algoritmo non è ancora partito senza doverlo chiedere al Rappresentante.
@@ -689,7 +700,7 @@ fun SlotRowItem(
 ) {
     if(AppTheme.isNothing) {
         Column(modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(AppTheme.CardSurface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            val date = parseIsoDate(slot.dateLabel)
+            val date = remember(slot.dateLabel) { parseIsoDate(slot.dateLabel) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 if(date != null) Text(date.day.toString().padStart(2,'0'), style = circolareplus.design.nothingDisplayStyle(32,42), color = AppTheme.TextDark)
                 Column(Modifier.weight(1f)) {
@@ -830,28 +841,45 @@ private fun VoteCircle(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val targetFill = when {
+        isSelected -> color
+        !enabled -> AppTheme.TintSlate
+        else -> color.copy(alpha = 0.14f)
+    }
+    val lite = AppTheme.liteEffects || AppTheme.isNothing || AppTheme.reduceMotion
+    val fill = if (lite) {
+        targetFill
+    } else {
+        val animatedFill by animateColorAsState(
+            targetValue = targetFill,
+            animationSpec = ailaColorSpec(),
+            label = "voteCircleFill"
+        )
+        animatedFill
+    }
 
-    val fill by animateColorAsState(
-        targetValue = when {
-            isSelected -> color
-            !enabled -> AppTheme.TintSlate
-            else -> color.copy(alpha = 0.14f)
-        },
-        animationSpec = ailaColorSpec(),
-        label = "voteCircleFill"
-    )
-    // La molla "giocosa" dei pallini che rispondono al dito: con "Riduci movimento" perde il
-    // rimbalzo da sola, la molla scritta a mano non lo sapeva.
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.88f else 1f,
-        animationSpec = ailaBouncySpring(),
-        label = "voteCircleScale"
-    )
-
-    Box(
-        modifier = Modifier
+    val boxModifier = if (lite) {
+        Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(fill)
+            .border(
+                width = if (isSelected) 0.dp else 1.5.dp,
+                color = if (enabled) color.copy(alpha = 0.55f) else AppTheme.FieldOutline,
+                shape = CircleShape
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+    } else {
+        val interactionSource = remember { MutableInteractionSource() }
+        val isPressed by interactionSource.collectIsPressedAsState()
+        // La molla "giocosa" dei pallini che rispondono al dito: con "Riduci movimento" perde il
+        // rimbalzo da sola, la molla scritta a mano non lo sapeva.
+        val scale by animateFloatAsState(
+            targetValue = if (isPressed && enabled) 0.88f else 1f,
+            animationSpec = ailaBouncySpring(),
+            label = "voteCircleScale"
+        )
+        Modifier
             .size(34.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(CircleShape)
@@ -861,7 +889,11 @@ private fun VoteCircle(
                 color = if (enabled) color.copy(alpha = 0.55f) else AppTheme.FieldOutline,
                 shape = CircleShape
             )
-            .clickable(enabled = enabled, interactionSource = interactionSource, indication = null) { onClick() },
+            .clickable(enabled = enabled, interactionSource = interactionSource, indication = null, onClick = onClick)
+    }
+
+    Box(
+        modifier = boxModifier,
         contentAlignment = Alignment.Center
     ) {
         if (isSelected) {

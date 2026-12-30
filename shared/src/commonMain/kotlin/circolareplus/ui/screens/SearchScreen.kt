@@ -61,6 +61,7 @@ enum class SearchFilter(val label: String) {
 }
 
 private data class SearchHit(
+    val id: String,
     val kind: SearchFilter,
     val title: String,
     val subtitle: String,
@@ -84,19 +85,29 @@ fun SearchScreen(
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(SearchFilter.ALL) }
     val trimmed = query.trim()
-
-    val hits: List<SearchHit> = remember(trimmed, filter, circulars, calendarEvents, proposals) {
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(trimmed) {
         if (trimmed.length < 2) {
+            debouncedQuery = ""
+        } else {
+            kotlinx.coroutines.delay(150)
+            debouncedQuery = trimmed
+        }
+    }
+
+    val hits: List<SearchHit> = remember(debouncedQuery, filter, circulars, calendarEvents, proposals) {
+        if (debouncedQuery.length < 2) {
             emptyList()
         } else {
             buildList {
                 if (filter == SearchFilter.ALL || filter == SearchFilter.CIRCULARS) {
                     circulars.filter {
-                        it.title.contains(trimmed, ignoreCase = true) ||
-                            it.number.toString().contains(trimmed)
+                        it.title.contains(debouncedQuery, ignoreCase = true) ||
+                            it.number.toString().contains(debouncedQuery)
                     }.forEach { circ ->
                         add(
                             SearchHit(
+                                id = "c:${circ.number}",
                                 kind = SearchFilter.CIRCULARS,
                                 title = "Circolare n. ${circ.number} — ${circ.title}",
                                 subtitle = "Pubblicata il ${circ.publishDate}",
@@ -106,10 +117,11 @@ fun SearchScreen(
                     }
                 }
                 if (filter == SearchFilter.ALL || filter == SearchFilter.EVENTS) {
-                    calendarEvents.filter { it.title.contains(trimmed, ignoreCase = true) }
+                    calendarEvents.filter { it.title.contains(debouncedQuery, ignoreCase = true) }
                         .forEach { event ->
                             add(
                                 SearchHit(
+                                    id = "e:${event.id}",
                                     kind = SearchFilter.EVENTS,
                                     title = event.title,
                                     subtitle = "${event.date}${event.time?.let { " • $it" } ?: ""}",
@@ -120,11 +132,12 @@ fun SearchScreen(
                 }
                 if (filter == SearchFilter.ALL || filter == SearchFilter.PROPOSALS) {
                     proposals.filter {
-                        it.title.contains(trimmed, ignoreCase = true) ||
-                            it.description.contains(trimmed, ignoreCase = true)
+                        it.title.contains(debouncedQuery, ignoreCase = true) ||
+                            it.description.contains(debouncedQuery, ignoreCase = true)
                     }.forEach { proposal ->
                         add(
                             SearchHit(
+                                id = "p:${proposal.id}",
                                 kind = SearchFilter.PROPOSALS,
                                 title = proposal.title,
                                 subtitle = "Proposta di ${proposal.authorName}",
@@ -209,7 +222,7 @@ fun SearchScreen(
 
         when {
             // Meno di due lettere: si mostrano le ricerche recenti e dove si può guardare.
-            trimmed.length < 2 -> SearchIdleContent(
+            debouncedQuery.length < 2 -> SearchIdleContent(
                 recentSearches = recentSearches,
                 circularCount = circulars.size,
                 eventCount = calendarEvents.size,
@@ -222,15 +235,16 @@ fun SearchScreen(
 
             hits.isEmpty() -> AilaEmptyState(
                 title = "Nessun risultato",
-                message = "Niente che corrisponda a \"$trimmed\" tra circolari, calendario e bacheca. " +
+                message = "Niente che corrisponda a \"$debouncedQuery\" tra circolari, calendario e bacheca. " +
                     "L'Assistant può provare a rispondere alla domanda.",
                 actionLabel = "Chiedi all'Assistant",
-                onAction = { onOpenAssistant(trimmed) },
+                onAction = { onOpenAssistant(debouncedQuery) },
                 icon = { AppIcons.Search(modifier = Modifier.size(30.dp), color = AppTheme.PrimaryBlue) }
             )
 
             else -> circolareplus.design.AilaAdaptiveCardList(
                 items = hits,
+                key = { it.id },
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = AppTheme.Space16,
@@ -244,13 +258,13 @@ fun SearchScreen(
                         color = AppTheme.TextFaint
                     )
                 }
-            ) { index, hit ->
-                AilaCard(onClick = hit.onOpen, modifier = Modifier.ailaAppear(index)) {
+            ) { _, hit ->
+                AilaCard(onClick = hit.onOpen) {
                     AilaListRow(
                         title = hit.title,
                         subtitle = hit.subtitle,
                         tint = hit.kind.tint(),
-                        onClick = hit.onOpen,
+                        showChevron = true,
                         icon = { hit.kind.Icon() }
                     )
                 }

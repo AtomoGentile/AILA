@@ -140,7 +140,7 @@ fun BoardScreen(
         }
 
         if (canModerateIdentity) {
-            val openCount = boardReports.count { it.status == "OPEN" }
+            val openCount = remember(boardReports) { boardReports.count { it.status == "OPEN" } }
             if (openCount > 0) {
                 Spacer(Modifier.height(8.dp))
                 circolareplus.design.AilaTextButton(onClick = { showReportsDialog = true }) {
@@ -226,6 +226,7 @@ fun BoardScreen(
         // contentType: la lista riusa le card già composte invece di ricostruirle da zero
         // mentre si scorre. animateItem: cambiando filtro le card scivolano al loro posto
         // invece di teletrasportarsi.
+        val animateListItems = !AppTheme.reduceMotion && !AppTheme.liteEffects
         if (circolareplus.design.LocalWideLayout.current) {
             // Tablet e iPad larghi: due colonne "a mattoncini", ogni card alta quanto serve
             // (aprendo i commenti si allunga solo la sua colonna).
@@ -246,12 +247,10 @@ fun BoardScreen(
                     filtered,
                     key = { _, proposal -> proposal.id },
                     contentType = { _, _ -> "proposal" }
-                ) { index, proposal ->
+                ) { _, proposal ->
                     proposalCard(
                         proposal,
-                        Modifier
-                            .animateItem(fadeInSpec = null, fadeOutSpec = null)
-                            .ailaAppear(index)
+                        if (animateListItems) Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null) else Modifier
                     )
                 }
             }
@@ -271,12 +270,10 @@ fun BoardScreen(
                     filtered,
                     key = { _, proposal -> proposal.id },
                     contentType = { _, _ -> "proposal" }
-                ) { index, proposal ->
+                ) { _, proposal ->
                     proposalCard(
                         proposal,
-                        Modifier
-                            .animateItem(fadeInSpec = null, fadeOutSpec = null)
-                            .ailaAppear(index)
+                        if (animateListItems) Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null) else Modifier
                     )
                 }
             }
@@ -453,9 +450,10 @@ fun ProposalCardItem(
     AilaCard(modifier = modifier) {
         // La card cresce e si ritira con un'animazione quando si aprono i commenti: prima
         // comparivano di colpo, facendo saltare tutta la lista sotto.
+        val animateCardSize = !AppTheme.reduceMotion && !AppTheme.liteEffects
         Column(
             modifier = Modifier
-                .animateContentSize()
+                .then(if (animateCardSize) Modifier.animateContentSize() else Modifier)
                 .padding(AppTheme.Space16)
         ) {
             Row(
@@ -728,7 +726,11 @@ fun ProposalCardItem(
                         color = AppTheme.TextFaint
                     )
                     else -> Column(verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
-                        comments.forEach { comment ->
+                        var showAllComments by remember(proposal.id) { mutableStateOf(false) }
+                        val visibleComments = remember(comments, showAllComments) {
+                            if (showAllComments || comments.size <= 6) comments else comments.take(6)
+                        }
+                        visibleComments.forEach { comment ->
                             Column {
                                 Text(
                                     text = authorLabel(
@@ -774,6 +776,11 @@ fun ProposalCardItem(
                                         }
                                     }
                                 }
+                            }
+                        }
+                        if (!showAllComments && comments.size > 6) {
+                            circolareplus.design.AilaTextButton(onClick = { showAllComments = true }) {
+                                Text("Mostra tutti (${comments.size})")
                             }
                         }
                     }

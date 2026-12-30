@@ -9,7 +9,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
@@ -120,15 +119,10 @@ fun VacantDeskBlankSlot(
     desk: DeskAssignment,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    Spacer(
         modifier = modifier
-            .alpha(0f)
+            .fillMaxWidth()
+            .height(if (desk.hasThirdSeat) 134.dp else 98.dp)
             .clearAndSetSemantics {}
-    ) {
-        SeatMapDeskCard(
-            desk = desk,
-            studentsMap = emptyMap(),
-            showThirdSeat = desk.hasThirdSeat
-        )
-    }
+    )
 }

@@ -60,6 +60,7 @@ class MainActivity : FragmentActivity() {
         AppTheme.accent = circolareplus.design.AilaAccent.fromKey(AppContainer.settings.accentKey)
         AppTheme.secondaryAccent = circolareplus.design.AilaAccent.fromKey(AppContainer.settings.secondaryAccentKey)
         AppTheme.tertiaryAccent = circolareplus.design.AilaAccent.fromKey(AppContainer.settings.tertiaryAccentKey)
+        AppTheme.liteEffectsOverride = AppContainer.settings.liteEffectsOverride
         applySystemBarStyle(AppTheme.isDarkMode)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

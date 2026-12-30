@@ -2,6 +2,7 @@ package circolareplus.ui.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,6 +15,8 @@ import circolareplus.domain.model.User
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+private val ISO_DATE_REGEX = Regex("\\d{4}-\\d{2}-\\d{2}")
+
 @Composable
 internal fun HistoricalMapEditor(initial: List<DeskAssignment>, studentsMap: Map<String, User>, isNew: Boolean,
     onDismiss: () -> Unit, onSave: suspend (List<DeskAssignment>, String) -> Unit) {
@@ -23,6 +26,9 @@ internal fun HistoricalMapEditor(initial: List<DeskAssignment>, studentsMap: Map
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val sortedStudents = remember(studentsMap) {
+        studentsMap.values.sortedWith(compareBy({ it.lastName }, { it.firstName }))
+    }
     fun occupant(d: DeskAssignment, seat: Int) = when (seat) { 0 -> d.studentAId; 1 -> d.studentBId; else -> d.studentCId }
     fun assign(d: DeskAssignment, seat: Int, id: String?) = when (seat) {
         0 -> d.copy(studentAId = id); 1 -> d.copy(studentBId = id); else -> d.copy(studentCId = id)
@@ -35,7 +41,7 @@ internal fun HistoricalMapEditor(initial: List<DeskAssignment>, studentsMap: Map
                 if (isNew) OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Data effettiva (AAAA-MM-GG)") }, singleLine = true)
                 error?.let { Text(it, color = AppTheme.TintRedInk) }
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
-                    itemsIndexed(desks) { index, desk ->
+                    itemsIndexed(desks, key = { index, desk -> "hist_desk_${desk.row}_${desk.column}_$index" }) { index, desk ->
                         AilaCard {
                             Column(Modifier.padding(AppTheme.Space12)) {
                                 Text("Fila ${desk.row + 1} · banco ${desk.column + 1}")
@@ -53,7 +59,7 @@ internal fun HistoricalMapEditor(initial: List<DeskAssignment>, studentsMap: Map
                             }
                         }
                     }
-                    item {
+                    item(key = "add_desk") {
                         circolareplus.design.AilaTextButton(enabled = !busy, onClick = {
                             val next = (desks.maxOfOrNull { it.row * 3 + it.column } ?: -1) + 1
                             desks = desks + DeskAssignment(next / 3, next % 3, null, null)
@@ -62,7 +68,7 @@ internal fun HistoricalMapEditor(initial: List<DeskAssignment>, studentsMap: Map
                 }
                 Row {
                     circolareplus.design.AilaTextButton(enabled = !busy, onClick = onDismiss) { Text("Annulla") }
-                    circolareplus.design.AilaActionButton(enabled = !busy && desks.isNotEmpty() && (!isNew || Regex("\\d{4}-\\d{2}-\\d{2}").matches(date)), onClick = {
+                    circolareplus.design.AilaActionButton(enabled = !busy && desks.isNotEmpty() && (!isNew || ISO_DATE_REGEX.matches(date)), onClick = {
                         busy = true
                         scope.launch {
                             try { onSave(desks, if (isNew) "${date}T12:00:00Z" else "")
@@ -77,10 +83,8 @@ internal fun HistoricalMapEditor(initial: List<DeskAssignment>, studentsMap: Map
         selected?.let { (index, seat) ->
             circolareplus.design.AilaAlertDialog(onDismissRequest = { selected = null }, title = { Text("Scegli studente") }, text = {
                 LazyColumn {
-                    item { circolareplus.design.AilaTextButton(onClick = { desks = desks.mapIndexed { i, d -> if (i == index) assign(d, seat, null) else d }; selected = null }) { Text("Posto vuoto") } }
-                    val students = studentsMap.values.sortedWith(compareBy({ it.lastName }, { it.firstName }))
-                    items(students.size) { studentIndex ->
-                        val student = students[studentIndex]
+                    item(key = "empty_seat") { circolareplus.design.AilaTextButton(onClick = { desks = desks.mapIndexed { i, d -> if (i == index) assign(d, seat, null) else d }; selected = null }) { Text("Posto vuoto") } }
+                    items(sortedStudents, key = { it.id }) { student ->
                         circolareplus.design.AilaTextButton(onClick = {
                             val previous = occupant(desks[index], seat)
                             desks = desks.mapIndexed { i, d ->

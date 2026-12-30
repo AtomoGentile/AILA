@@ -38,14 +38,18 @@ import circolareplus.domain.model.Circular
 fun CircularAnalysisDisclosure(circulars: List<Circular>, modifier: Modifier = Modifier) {
     if (circulars.isEmpty()) return
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val reduced = AppTheme.reduceMotion
-    val rotation by animateFloatAsState(if (expanded) 90f else 0f,
-        animationSpec = tween(if (reduced) 0 else 200), label = "analysisDisclosureArrow")
+    val reduced = AppTheme.reduceMotion || AppTheme.liteEffects
+    val rotation = animateFloatAsState(
+        if (expanded) 90f else 0f,
+        animationSpec = tween(if (reduced) 0 else 200),
+        label = "analysisDisclosureArrow"
+    )
     val light = if (reduced) null else rememberInfiniteTransition(label = "analysisShimmer")
         .animateFloat(1.6f, -0.6f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "analysisLight")
     val accent = AppTheme.PrimaryBlue
     val base = AppTheme.TextMuted
-    val count = circulars.distinctBy { it.number }.size
+    val distinctCirculars = remember(circulars) { circulars.distinctBy { it.number } }
+    val count = distinctCirculars.size
     Column(modifier) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -58,35 +62,46 @@ fun CircularAnalysisDisclosure(circulars: List<Circular>, modifier: Modifier = M
                 if (count == 1) "1 circolare in analisi" else "$count circolari in analisi",
                 color = if (reduced) accent else base,
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        if (light != null) {
+                modifier = if (reduced || light == null) {
+                    Modifier
+                } else {
+                    Modifier
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
                             val center = light.value * size.width
                             val band = (size.width * .4f).coerceAtLeast(55.dp.toPx())
-                            drawRect(Brush.linearGradient(
-                                listOf(base, accent, lerp(accent, AppTheme.TextDark, .25f), accent, base),
-                                start = Offset(center - band, 0f), end = Offset(center + band, size.height)
-                            ), blendMode = BlendMode.SrcAtop)
+                            drawRect(
+                                Brush.linearGradient(
+                                    listOf(base, accent, lerp(accent, AppTheme.TextDark, .25f), accent, base),
+                                    start = Offset(center - band, 0f),
+                                    end = Offset(center + band, size.height)
+                                ),
+                                blendMode = BlendMode.SrcAtop
+                            )
                         }
-                    }
+                }
             )
-            AppIcons.ChevronRight(Modifier.size(18.dp).graphicsLayer { rotationZ = rotation }, accent)
+            AppIcons.ChevronRight(Modifier.size(18.dp).graphicsLayer { rotationZ = rotation.value }, accent)
         }
-        circulars.distinctBy { it.number }.forEachIndexed { index, circular ->
-            key(circular.number) {
-                val delay = if (reduced) 0 else (index * 40).coerceAtMost(320)
-                val outDelay = if (reduced) 0 else ((count - index - 1) * 25).coerceAtMost(200)
-                AnimatedVisibility(
-                    visible = expanded,
-                    enter = fadeIn(tween(if (reduced) 100 else 200, delayMillis = delay)) +
-                        expandVertically(tween(if (reduced) 0 else 220, delayMillis = delay)) +
-                        slideInVertically(tween(if (reduced) 0 else 220, delayMillis = delay)) { if (reduced) 0 else -it / 3 },
-                    exit = fadeOut(tween(if (reduced) 100 else 130, delayMillis = outDelay)) +
-                        shrinkVertically(tween(if (reduced) 0 else 180, delayMillis = outDelay))
-                ) {
-                    Text(circular.title, style = MaterialTheme.typography.bodyMedium, color = AppTheme.TextMuted,
-                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp))
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(if (reduced) 100 else 200)) +
+                expandVertically(tween(if (reduced) 0 else 220)) +
+                slideInVertically(tween(if (reduced) 0 else 220)) { if (reduced) 0 else -it / 6 },
+            exit = fadeOut(tween(if (reduced) 100 else 130)) +
+                shrinkVertically(tween(if (reduced) 0 else 180))
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                distinctCirculars.forEach { circular ->
+                    key(circular.number) {
+                        Text(
+                            circular.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AppTheme.TextMuted,
+                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                        )
+                    }
                 }
             }
         }

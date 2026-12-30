@@ -18,6 +18,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.Role
@@ -28,31 +33,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import circolareplus.util.ITALIAN_MONTHS
 import circolareplus.util.today
+import kotlin.math.roundToInt
 
-/** Static texture: no timer or infinite invalidation while the user scrolls. */
+/** Static texture: single repeating shader tile, zero per-frame allocations. */
 fun Modifier.nothingGrid(ink: Color = AppTheme.TextFaint.copy(alpha = .16f)): Modifier = drawWithCache {
-    val gap = 8.dp.toPx()
-    val diameter = 1.3.dp.toPx()
-    val points = ArrayList<androidx.compose.ui.geometry.Offset>()
-    var x = gap
-    while (x < size.width) {
-        var y = gap
-        while (y < size.height) {
-            points.add(androidx.compose.ui.geometry.Offset(x, y))
-            y += gap
-        }
-        x += gap
+    val tileSize = 8.dp.toPx().roundToInt().coerceAtLeast(4)
+    val radius = (1.3.dp.toPx() * 0.5f).coerceAtLeast(0.75f)
+    val tile = ImageBitmap(tileSize, tileSize)
+    val tileCanvas = androidx.compose.ui.graphics.Canvas(tile)
+    val paint = Paint().apply {
+        color = ink
+        isAntiAlias = true
     }
+    tileCanvas.drawCircle(
+        center = Offset(tileSize * 0.5f, tileSize * 0.5f),
+        radius = radius,
+        paint = paint
+    )
+    val shaderBrush = ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
     onDrawBehind {
-        if (points.isNotEmpty()) {
-            drawPoints(
-                points = points,
-                pointMode = androidx.compose.ui.graphics.PointMode.Points,
-                color = ink,
-                strokeWidth = diameter,
-                cap = androidx.compose.ui.graphics.StrokeCap.Round
-            )
-        }
+        drawRect(brush = shaderBrush)
     }
 }
 

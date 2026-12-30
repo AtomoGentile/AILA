@@ -1,10 +1,12 @@
 package circolareplus.design
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import kotlin.math.PI
 import kotlin.math.cos
@@ -22,29 +24,74 @@ enum class NothingSymbol(val rows: List<String>) {
 
 @Composable
 fun NothingDotIcon(symbol: NothingSymbol, modifier: Modifier, color: Color = AppTheme.TextDark) {
-    Canvas(modifier) {
-        val cell = size.minDimension / 9f
-        val origin = Offset((size.width-cell*6)/2,(size.height-cell*6)/2)
-        symbol.rows.forEachIndexed { y,row -> row.forEachIndexed { x,c ->
-            if(c=='1') drawCircle(color,cell*.31f,origin+Offset(x*cell,y*cell))
-        } }
-    }
+    Spacer(
+        modifier.drawWithCache {
+            val cell = size.minDimension / 9f
+            val origin = Offset((size.width - cell * 6f) / 2f, (size.height - cell * 6f) / 2f)
+            val diameter = cell * 0.62f
+            val points = buildList {
+                symbol.rows.forEachIndexed { y, row ->
+                    row.forEachIndexed { x, c ->
+                        if (c == '1') add(origin + Offset(x * cell, y * cell))
+                    }
+                }
+            }
+            onDrawBehind {
+                if (points.isNotEmpty()) {
+                    drawPoints(
+                        points = points,
+                        pointMode = PointMode.Points,
+                        color = color,
+                        strokeWidth = diameter,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        }
+    )
 }
 
 /** Instrument dial, expressed in dots instead of another outlined card. */
 @Composable
-fun NothingDial(modifier: Modifier, progress: Float = 1f, ink: Color = AppTheme.TextDark,
-    track: Color = AppTheme.FieldOutline, accent: Color = AppTheme.PrimaryBlue) {
-    Canvas(modifier) {
-        val radius=size.minDimension*.46f
-        val center=Offset(size.width/2,size.height/2)
-        repeat(60) { i ->
-            val a=(i*6-90)*PI.toFloat()/180
-            val point=center+Offset(cos(a),sin(a))*radius
-            drawCircle(if(i/60f < progress) ink else track,if(i%5==0) size.minDimension*.010f else size.minDimension*.0045f,point)
+fun NothingDial(
+    modifier: Modifier,
+    progress: Float = 1f,
+    ink: Color = AppTheme.TextDark,
+    track: Color = AppTheme.FieldOutline,
+    accent: Color = AppTheme.PrimaryBlue
+) {
+    Spacer(
+        modifier.drawWithCache {
+            val radius = size.minDimension * 0.46f
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val majorStroke = size.minDimension * 0.020f
+            val minorStroke = size.minDimension * 0.009f
+            val activeMajor = ArrayList<Offset>()
+            val inactiveMajor = ArrayList<Offset>()
+            val activeMinor = ArrayList<Offset>()
+            val inactiveMinor = ArrayList<Offset>()
+            repeat(60) { i ->
+                val a = (i * 6 - 90) * PI.toFloat() / 180f
+                val point = center + Offset(cos(a), sin(a)) * radius
+                val isActive = i / 60f < progress
+                if (i % 5 == 0) {
+                    if (isActive) activeMajor.add(point) else inactiveMajor.add(point)
+                } else {
+                    if (isActive) activeMinor.add(point) else inactiveMinor.add(point)
+                }
+            }
+            val angle = (-90f + 360f * progress) * PI.toFloat() / 180f
+            val dir = Offset(cos(angle), sin(angle))
+            val needleStart = center + dir * (radius * 0.82f)
+            val needleEnd = center + dir * (radius * 1.09f)
+            val needleStroke = size.minDimension * 0.022f
+            onDrawBehind {
+                if (inactiveMinor.isNotEmpty()) drawPoints(inactiveMinor, PointMode.Points, track, minorStroke, StrokeCap.Round)
+                if (activeMinor.isNotEmpty()) drawPoints(activeMinor, PointMode.Points, ink, minorStroke, StrokeCap.Round)
+                if (inactiveMajor.isNotEmpty()) drawPoints(inactiveMajor, PointMode.Points, track, majorStroke, StrokeCap.Round)
+                if (activeMajor.isNotEmpty()) drawPoints(activeMajor, PointMode.Points, ink, majorStroke, StrokeCap.Round)
+                drawLine(accent, needleStart, needleEnd, needleStroke, StrokeCap.Round)
+            }
         }
-        val angle=(-90+360*progress)*PI.toFloat()/180
-        val dir=Offset(cos(angle),sin(angle))
-        drawLine(accent,center+dir*(radius*.82f),center+dir*(radius*1.09f),size.minDimension*.022f,StrokeCap.Round)
-    }
+    )
 }

@@ -135,10 +135,13 @@ fun HomeScreen(
         onNavigateToClassRoster, onNavigateToBureaucracy, onNavigateToGita,
         onNavigateToNotifications, unreadMenus
     )
+    val hasBureaucracyBrief = remember(briefItems) {
+        briefItems.any { it.kind == circolareplus.data.remote.dto.AilaBriefKind.BUREAUCRACY }
+    }
     if(AppTheme.isNothing) {
         NothingHomeScreen(studentFirstName,nextEvents,latestCircular,
             circolareplus.ai.AcaPolicyState.preferences.let {it.aiEnabled && it.acaEnabled && it.nudgesEnabled && "NOW_NUDGE" in it.services} ||
-                briefItems.any { it.kind == circolareplus.data.remote.dto.AilaBriefKind.BUREAUCRACY },
+                hasBureaucracyBrief,
             briefItems,briefLoading,briefError,onRefreshBrief,onOpenBrief,onDismissBrief,onPlanStudy,
             subjectColorsEnabled,subjectColorOverrides,NothingHomeActions(onNavigateToSearch, onNavigateToCalendar,
                 onEventClick, onNavigateToCircularDetail, shortcuts),
@@ -164,7 +167,7 @@ fun HomeScreen(
         val briefAllowed = circolareplus.ai.AcaPolicyState.preferences.let {
             it.aiEnabled && it.acaEnabled && it.nudgesEnabled && "NOW_NUDGE" in it.services
         }
-        val showBrief = briefAllowed || briefItems.any { it.kind == circolareplus.data.remote.dto.AilaBriefKind.BUREAUCRACY }
+        val showBrief = briefAllowed || hasBureaucracyBrief
         HomeHeroPanel(
             studentFirstName = studentFirstName,
             onNavigateToSearch = onNavigateToSearch,
@@ -642,7 +645,8 @@ private fun HomeQuickPill(
  */
 @Composable
 private fun EventRow(event: CalendarEvent, onClick: () -> Unit) {
-    val (day, month) = parseDayMonth(event.date)
+    val (day, month) = remember(event.date) { parseDayMonth(event.date) }
+    val subtitle = remember(event.category, event.time) { eventSubtitle(event) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -679,7 +683,7 @@ private fun EventRow(event: CalendarEvent, onClick: () -> Unit) {
             )
             Spacer(modifier = Modifier.height(1.dp))
             Text(
-                text = eventSubtitle(event),
+                text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = AppTheme.TextMuted,
                 maxLines = 1
@@ -700,14 +704,17 @@ private fun eventSubtitle(event: CalendarEvent): String {
     return event.time?.let { "$category • $it" } ?: "$category • Tutto il giorno"
 }
 
+private val MONTH_NAMES = listOf("GEN", "FEB", "MAR", "APR", "MAG", "GIU", "LUG", "AGO", "SET", "OTT", "NOV", "DIC")
+private val QUICK_ICON_GLASS_SHAPE = RoundedCornerShape(18.dp)
+private val QUICK_ICON_REST_SHAPE = RoundedCornerShape(22.dp)
+
 /** Da "AAAA-MM-GG" a (giorno, mese abbreviato in italiano) per il riquadro data, es. ("12", "MAG").
  * Se il formato non è quello atteso, ripiega sulla stringa originale senza far crashare la Home. */
 private fun parseDayMonth(isoDate: String): Pair<String, String> {
     val parts = isoDate.split("-")
     if (parts.size != 3) return isoDate to ""
-    val monthNames = listOf("GEN", "FEB", "MAR", "APR", "MAG", "GIU", "LUG", "AGO", "SET", "OTT", "NOV", "DIC")
     val monthIndex = parts[1].toIntOrNull()?.minus(1)
-    val month = monthIndex?.takeIf { it in monthNames.indices }?.let { monthNames[it] } ?: parts[1]
+    val month = monthIndex?.takeIf { it in MONTH_NAMES.indices }?.let { MONTH_NAMES[it] } ?: parts[1]
     val day = parts[2].toIntOrNull()?.toString() ?: parts[2]
     return day to month
 }
@@ -768,17 +775,14 @@ private fun HomeQuickIcon(
     val interactionSource = remember { MutableInteractionSource() }
     val glass = AppTheme.isGlass
     val nothing = AppTheme.isNothing
-    val reduceMotion = AppTheme.reduceMotion
+    val reduceMotion = AppTheme.reduceMotion || AppTheme.liteEffects
     // Material: riquadro tonale pieno che alla pressione stringe gli angoli (forma che si
     // deforma, come i pulsanti di M3 Expressive). Glass: vetro chiaro con filo di luce.
     val pressed by interactionSource.collectIsPressedAsState()
     val pressDepth = animateFloatAsState(
-        targetValue = if (pressed && !reduceMotion) 1f else 0f,
+        targetValue = if (pressed && !reduceMotion && !glass) 1f else 0f,
         animationSpec = if (pressed) ailaNavigationSpring() else ailaSpatialSpring(),
         label = "quickIconPress"
-    )
-    val shape = RoundedCornerShape(
-        if (glass) 18.dp else if (reduceMotion) 22.dp else (22f - 12f * pressDepth.value).dp
     )
     Column(
         modifier = modifier.clickable(
@@ -793,15 +797,26 @@ private fun HomeQuickIcon(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
-                .clip(shape)
                 .then(
                     if (glass) Modifier
-                        .ailaGlassSurface(shape)
+                        .clip(QUICK_ICON_GLASS_SHAPE)
+                        .ailaGlassSurface(QUICK_ICON_GLASS_SHAPE)
                         .ailaGlassOverlay(interactionSource, tint = AppTheme.PrimaryBlue)
                     else Modifier
+                        .graphicsLayer {
+                            shape = if (reduceMotion) {
+                                QUICK_ICON_REST_SHAPE
+                            } else {
+                                val radius = (22f - 12f * pressDepth.value).dp
+                                RoundedCornerShape(radius)
+                            }
+                            clip = true
+                        }
                         .background(if (nothing) AppTheme.TrackFill else heroTonalFill)
-                        .then(if (nothing) Modifier else Modifier
-                        .ailaGlassOverlay(interactionSource, tint = Color.White.copy(alpha = 0.22f)))
+                        .then(
+                            if (nothing) Modifier
+                            else Modifier.ailaGlassOverlay(interactionSource, tint = Color.White.copy(alpha = 0.22f))
+                        )
                 ),
             contentAlignment = Alignment.Center
         ) {

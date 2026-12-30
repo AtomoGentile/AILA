@@ -8,11 +8,13 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -60,7 +62,7 @@ fun AilaProgressBar(
     } else {
         WavyProgressBar(
             progress = { animated.value },
-            isAnimatingWave = progress > 0f && progress < 1f && !AppTheme.reduceMotion,
+            isAnimatingWave = progress > 0f && progress < 1f && !AppTheme.reduceMotion && !AppTheme.liteEffects,
             color = color,
             trackColor = trackColor,
             modifier = modifier
@@ -104,16 +106,16 @@ private fun WavyProgressBar(
         }
         drawCircle(color, radius = stroke / 2f, center = Offset(size.width - stroke / 2f, cy))
 
-        // Parte completata: onda sinusoidale che scorre (o linea dritta se ampiezza ~ 0).
+        // Parte completata: onda sinusoidale che scorre (o linea dritta se ampiezza ~ 0 o wave spenta).
         if (activeEnd > stroke) {
             val startX = stroke / 2f
             val endX = (activeEnd - stroke / 2f).coerceAtLeast(startX)
-            if (amplitude < 0.25f) {
+            if (!isAnimatingWave || amplitude < 0.25f) {
                 drawLine(color, Offset(startX, cy), Offset(endX, cy), strokeWidth = stroke, cap = StrokeCap.Round)
             } else {
                 path.rewind()
                 val shift = (phase?.value ?: 0f) * wavelength
-                val step = 2.dp.toPx().coerceAtLeast(3f)
+                val step = 4.dp.toPx().coerceAtLeast(3f)
                 val freq = 2f * PI.toFloat() / wavelength
                 var x = startX
                 path.moveTo(x, cy + amplitude * sin(freq * (x + shift)))
@@ -129,26 +131,36 @@ private fun WavyProgressBar(
 
 @Composable
 private fun GlassProgressBar(progress: () -> Float, color: Color, modifier: Modifier) {
-    Canvas(modifier = modifier.fillMaxWidth().height(8.dp)) {
-        val h = size.height
-        val r = h / 2f
-        // Binario di vetro: velo chiaro traslucido.
-        drawLine(
-            if (AppTheme.isDarkMode) Color(0x33FFFFFF) else Color(0x66FFFFFF),
-            Offset(r, r), Offset(size.width - r, r), strokeWidth = h, cap = StrokeCap.Round
-        )
-        val end = (size.width * progress()).coerceAtLeast(h)
-        if (progress() > 0f) {
-            drawLine(
-                Brush.horizontalGradient(listOf(color, color.copy(alpha = 0.75f)), endX = end),
-                Offset(r, r), Offset(end - r, r), strokeWidth = h, cap = StrokeCap.Round
-            )
-            // Riflesso in alto sulla parte piena.
-            drawLine(
-                Color(0x59FFFFFF),
-                Offset(r, h * 0.3f), Offset((end - r).coerceAtLeast(r), h * 0.3f),
-                strokeWidth = h * 0.25f, cap = StrokeCap.Round
-            )
-        }
-    }
+    val dark = AppTheme.isDarkMode
+    Spacer(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(8.dp)
+            .drawWithCache {
+                val h = size.height
+                val r = h / 2f
+                val trackColor = if (dark) Color(0x33FFFFFF) else Color(0x66FFFFFF)
+                val fillBrush = Brush.horizontalGradient(
+                    colors = listOf(color, color.copy(alpha = 0.75f)),
+                    startX = 0f,
+                    endX = size.width.coerceAtLeast(1f)
+                )
+                val highlightColor = Color(0x59FFFFFF)
+                onDrawBehind {
+                    // Binario di vetro: velo chiaro traslucido.
+                    drawLine(trackColor, Offset(r, r), Offset(size.width - r, r), strokeWidth = h, cap = StrokeCap.Round)
+                    val p = progress()
+                    if (p > 0f) {
+                        val end = (size.width * p).coerceAtLeast(h)
+                        drawLine(fillBrush, Offset(r, r), Offset(end - r, r), strokeWidth = h, cap = StrokeCap.Round)
+                        // Riflesso in alto sulla parte piena.
+                        drawLine(
+                            highlightColor,
+                            Offset(r, h * 0.3f), Offset((end - r).coerceAtLeast(r), h * 0.3f),
+                            strokeWidth = h * 0.25f, cap = StrokeCap.Round
+                        )
+                    }
+                }
+            }
+    )
 }

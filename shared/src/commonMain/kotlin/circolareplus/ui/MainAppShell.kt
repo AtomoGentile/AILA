@@ -159,6 +159,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.collectLatest
+import kotlin.math.roundToInt
+
+private class BlurEffectCache(
+    var radius: Float = 0f,
+    var effect: androidx.compose.ui.graphics.BlurEffect? = null
+)
+
+private var shellWarmUpCompleted = false
 
 // Bottom bar riorganizzata secondo il nuovo IA di AILA: Circolari e Bacheca non sono più tab
 // separate, ma vivono dentro "Classe" (con un selettore interno); Mappa Posti diventa una tab
@@ -1086,22 +1095,28 @@ fun MainAppShell(
     var contentActivity by remember { mutableStateOf<AssistantAgentPhase?>(null) }
     var acaExperience by remember { mutableStateOf(circolareplus.data.remote.dto.AcaExperienceDto()) }
     var briefItems by remember(currentUser?.id) { mutableStateOf<List<circolareplus.data.remote.dto.AilaBriefItemDto>>(emptyList()) }
-    val unreadClassSections = buildSet {
-        if ("circulars" in unreadCategories || briefItems.any { it.kind == AilaBriefKind.CIRCULAR }) add(ClassSection.CIRCULARS)
-        if ("board" in unreadCategories) add(ClassSection.BOARD)
-        if ("forum" in unreadCategories) add(ClassSection.PERE)
+    val unreadClassSections = remember(unreadCategories, briefItems) {
+        buildSet {
+            if ("circulars" in unreadCategories || briefItems.any { it.kind == AilaBriefKind.CIRCULAR }) add(ClassSection.CIRCULARS)
+            if ("board" in unreadCategories) add(ClassSection.BOARD)
+            if ("forum" in unreadCategories) add(ClassSection.PERE)
+        }
     }
-    val unreadTabs = buildSet {
-        if (unreadClassSections.isNotEmpty()) add(MainTab.CLASS)
-        if ("calendar" in unreadCategories) add(MainTab.CALENDAR)
-        if (unreadCategories.any { it == "polls" || it == NOTIFICATION_CATEGORY_RANKING_POLLS }) add(MainTab.POLLS)
-        if (unreadCategories.any { it == "seatmap" || it == NOTIFICATION_CATEGORY_SEATMAP_PREFERENCES }) add(MainTab.SEATMAP)
+    val unreadTabs = remember(unreadClassSections, unreadCategories) {
+        buildSet {
+            if (unreadClassSections.isNotEmpty()) add(MainTab.CLASS)
+            if ("calendar" in unreadCategories) add(MainTab.CALENDAR)
+            if (unreadCategories.any { it == "polls" || it == NOTIFICATION_CATEGORY_RANKING_POLLS }) add(MainTab.POLLS)
+            if (unreadCategories.any { it == "seatmap" || it == NOTIFICATION_CATEGORY_SEATMAP_PREFERENCES }) add(MainTab.SEATMAP)
+        }
     }
-    val unreadMenus = buildSet {
-        if (MainTab.CLASS in unreadTabs) add("class")
-        if (practices.any { it.archivedAt == null && it.id !in seenPractices } || "bureaucracy" in unreadCategories) add("bureaucracy")
-        if ("gita" in unreadCategories) add("gita")
-        if (unreadCategories.isNotEmpty()) add("notifications")
+    val unreadMenus = remember(unreadTabs, practices, seenPractices, unreadCategories) {
+        buildSet {
+            if (MainTab.CLASS in unreadTabs) add("class")
+            if (practices.any { it.archivedAt == null && it.id !in seenPractices } || "bureaucracy" in unreadCategories) add("bureaucracy")
+            if ("gita" in unreadCategories) add("gita")
+            if (unreadCategories.isNotEmpty()) add("notifications")
+        }
     }
     var briefError by remember(currentUser?.id) { mutableStateOf<String?>(null) }
     var briefLoading by remember { mutableStateOf(false) }
@@ -3366,6 +3381,7 @@ fun MainAppShell(
     // Sfocatura accesa di colpo, non animata: animarla voleva dire ricalcolare a ogni fotogramma
     // una sfocatura a tutto schermo mentre il foglio sale (poco reattivo). Il passaggio lo
     // ammorbidisce il velo del foglio, che si dissolve da se'. Letta solo nel livello grafico.
+    val backdropBlurCache = remember { BlurEffectCache() }
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -3390,7 +3406,11 @@ fun MainAppShell(
                     }
                 } else 0f
                 renderEffect = if (radius > 0.5f) {
-                    androidx.compose.ui.graphics.BlurEffect(radius, radius, androidx.compose.ui.graphics.TileMode.Clamp)
+                    if (backdropBlurCache.effect == null || backdropBlurCache.radius != radius) {
+                        backdropBlurCache.radius = radius
+                        backdropBlurCache.effect = androidx.compose.ui.graphics.BlurEffect(radius, radius, androidx.compose.ui.graphics.TileMode.Clamp)
+                    }
+                    backdropBlurCache.effect
                 } else null
             }
     ) {
@@ -3457,45 +3477,55 @@ fun MainAppShell(
     }
     // Le pagine dei pulsanti in alto (ricerca, notifiche, profilo) si compongono una volta,
     // nascoste, a app ferma: cosi' la prima apertura vera non paga il caricamento delle classi.
-    circolareplus.design.AilaWarmUp(
-        listOf<@Composable () -> Unit>(
-            {
-                // L'Assistant si apre dalla Ricerca e dal pulsante AILA: stessa cosa, pagina fredda.
-                AssistantChatScreen(
-                    messages = emptyList(),
-                    isThinking = false,
-                    conversations = assistantConversations,
-                    onSend = {},
-                    onBackClick = {},
-                    onClearChat = {},
-                    onOpenConversation = {},
-                    onDeleteConversation = {},
-                    onOpenSource = {}
-                )
-            },
-            {
-                SearchScreen(
-                    circulars = circulars,
-                    calendarEvents = calendarEvents,
-                    proposals = proposals,
-                    recentSearches = recentSearches,
-                    onBackClick = {}
-                )
-            },
-            {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    ScreenBackBar(title = "Profilo", onBackClick = {})
-                    ProfileScreen(user = user, showHeader = false, profile = profile)
-                }
-            },
-            {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    ScreenBackBar(title = "Notifiche", onBackClick = {})
-                    NotificationsScreen(notifications = notificationLog)
-                }
+    if (!AppTheme.liteEffects && !shellWarmUpCompleted) {
+        var warmUpDone by remember { mutableStateOf(false) }
+        if (!warmUpDone) {
+            LaunchedEffect(Unit) {
+                delay(5_500L) // AilaWarmUp completes in ~5.1s (2500 + 4 * 650)
+                shellWarmUpCompleted = true
+                warmUpDone = true
             }
-        )
-    )
+            circolareplus.design.AilaWarmUp(
+                listOf<@Composable () -> Unit>(
+                    {
+                        // L'Assistant si apre dalla Ricerca e dal pulsante AILA: stessa cosa, pagina fredda.
+                        AssistantChatScreen(
+                            messages = emptyList(),
+                            isThinking = false,
+                            conversations = assistantConversations,
+                            onSend = {},
+                            onBackClick = {},
+                            onClearChat = {},
+                            onOpenConversation = {},
+                            onDeleteConversation = {},
+                            onOpenSource = {}
+                        )
+                    },
+                    {
+                        SearchScreen(
+                            circulars = circulars,
+                            calendarEvents = calendarEvents,
+                            proposals = proposals,
+                            recentSearches = recentSearches,
+                            onBackClick = {}
+                        )
+                    },
+                    {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            ScreenBackBar(title = "Profilo", onBackClick = {})
+                            ProfileScreen(user = user, showHeader = false, profile = profile)
+                        }
+                    },
+                    {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            ScreenBackBar(title = "Notifiche", onBackClick = {})
+                            NotificationsScreen(notifications = notificationLog)
+                        }
+                    }
+                )
+            )
+        }
+    }
     Scaffold(
         modifier = Modifier
             .graphicsLayer {
@@ -3509,14 +3539,22 @@ fun MainAppShell(
                     // la forma si stringe.
                     alpha = if (shellRevealDone.value && shellRoute != ShellRoute.TABS) 0f else 1f
                 } else if (!AppTheme.isGlass) {
-                    // Material "fade through" anche per le tab: aprendo una schermata svaniscono,
-                    // tornando (es. dalla lettura di una circolare) riemergono crescendo appena,
-                    // invece di essere gia' li' ferme sotto la pagina che si chiude.
                     val c = covered.coerceIn(0f, 1f)
-                    alpha = 1f - c
-                    val scale = 1f - 0.06f * c
-                    scaleX = scale
-                    scaleY = scale
+                    if (AppTheme.liteEffects) {
+                        // Evita il buffer FBO alpha su tutta la schermata su dispositivi lenti / PWA.
+                        alpha = if (c >= 1f) 0f else 1f
+                        val scale = 1f - 0.04f * c
+                        scaleX = scale
+                        scaleY = scale
+                    } else {
+                        // Material "fade through" anche per le tab: aprendo una schermata svaniscono,
+                        // tornando (es. dalla lettura di una circolare) riemergono crescendo appena,
+                        // invece di essere gia' li' ferme sotto la pagina che si chiude.
+                        alpha = 1f - c
+                        val scale = 1f - 0.06f * c
+                        scaleX = scale
+                        scaleY = scale
+                    }
                 }
             }
             .drawWithContent {
@@ -3640,7 +3678,7 @@ fun MainAppShell(
                     val glassTabs = AppTheme.isGlass
                     val liteTabEffects = AppTheme.liteEffects
                     val reduceTabMotion = AppTheme.reduceMotion
-                    val glassCardMotion = glassTabs && !reduceTabMotion
+                    val glassCardMotion = glassTabs && !reduceTabMotion && !liteTabEffects
                     val pagerTop = remember { mutableFloatStateOf(0f) }
                     var dragAnchorY by remember { mutableStateOf<Float?>(null) }
                     val tabExitDuration = if (liteTabEffects || reduceTabMotion) 60 else 85
@@ -3659,8 +3697,18 @@ fun MainAppShell(
                         if (alreadyThere) {
                             confirmedTab = requestedTab
                             // Un tocco rapido annullato a meta' non deve lasciare la pagina sbiadita.
-                            if (tabFade.value < 1f) tabFade.animateTo(1f, circolareplus.design.ailaFadeSpec(140))
+                            if (tabFade.value < 1f) {
+                                if (liteTabEffects) tabFade.snapTo(1f)
+                                else tabFade.animateTo(1f, circolareplus.design.ailaFadeSpec(140))
+                            }
                             tabArrivalDirection = 0f
+                            return@LaunchedEffect
+                        }
+                        if (liteTabEffects) {
+                            tabArrivalDirection = 0f
+                            tabPager.scrollToPage(target)
+                            if (tabFade.value != 1f) tabFade.snapTo(1f)
+                            confirmedTab = requestedTab
                             return@LaunchedEffect
                         }
                         tabFade.animateTo(0f, circolareplus.design.ailaFadeSpec(tabExitDuration))
@@ -3726,21 +3774,25 @@ fun MainAppShell(
                                         }
                                     }
                             } else Modifier)
-                            .graphicsLayer {
-                                alpha = tabFade.value
-                                val arrival = if (!liteTabEffects && !reduceTabMotion) {
-                                    (1f - alpha) * tabArrivalDirection
-                                } else 0f
-                                translationX = (if (glassTabs) 14.dp else 10.dp).toPx() * layoutSign * arrival
-                                val scale = if (glassTabs) 1f else 1f - 0.02f * kotlin.math.abs(arrival)
-                                scaleX = scale
-                                scaleY = scale
-                            }
+                            .then(
+                                if (liteTabEffects) Modifier
+                                else Modifier.graphicsLayer {
+                                    alpha = tabFade.value
+                                    val arrival = if (!reduceTabMotion) {
+                                        (1f - alpha) * tabArrivalDirection
+                                    } else 0f
+                                    translationX = (if (glassTabs) 14.dp else 10.dp).toPx() * layoutSign * arrival
+                                    val scale = if (glassTabs) 1f else 1f - 0.02f * kotlin.math.abs(arrival)
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
+                            )
                             .then(
                             // Lo sfondo a macchie e' fermo sullo schermo: le pagine trasparenti ci
                             // scorrono sopra. Qui se ne ridisegna una copia identica, spostata al
                             // contrario delle tab che escono (cosi' resta ferma), solo perche' la
-                            // barra in basso lo sfochi insieme al contenuto.
+                            // barra in basso lo sfochi insieme al contenuto. (Su liteEffects hazeState
+                            // e' gia' null, quindi non viene ridisegnato.)
                             if (AppTheme.isGlass && hazeState != null) Modifier.hazeSource(hazeState).ailaGlassBackdrop {
                                 circolareplus.design.ailaUnderlayShift * maxOf(shellProgress.value, detailProgress.value)
                             } else Modifier
@@ -3784,10 +3836,11 @@ fun MainAppShell(
                         // Il pager trasla gia' le pagine. Manteniamo solo una lieve scala:
                         // alpha < 1 sull'intera pagina richiede un buffer fuori schermo e
                         // compositing aggiuntivo per entrambe le pagine a ogni frame.
-                        Modifier.graphicsLayer {
+                        if (reduceTabMotion || glassCardMotion || liteTabEffects) Modifier
+                        else Modifier.graphicsLayer {
                             val offset = (tabPager.currentPage - page) + tabPager.currentPageOffsetFraction
                             val d = kotlin.math.abs(offset).coerceIn(0f, 1f)
-                            val scale = if (reduceTabMotion || glassCardMotion) 1f else 1f - 0.04f * d
+                            val scale = 1f - 0.04f * d
                             scaleX = scale
                             scaleY = scale
                         }
@@ -3986,12 +4039,19 @@ fun MainAppShell(
                                         // Fondo pieno: durante lo scorrimento le due schermate non si sovrappongono.
                                         if (AppTheme.isGlass) Modifier else Modifier.background(AppTheme.BackgroundLight)
                                     )) {
+                                    val memoizedStudentsMap = remember(classmates, user, seatMapDummies) {
+                                        classmates.associateBy { it.id } + (user.id to user) +
+                                            seatMapDummies.associateBy { it.id }.mapValues { it.value.asUser() }
+                                    }
                                     if (votingPreferences) {
+                                        val otherClassmates = remember(classmates, user.id) {
+                                            classmates.filter { it.id != user.id }
+                                        }
                                         SocialPreferencesVotingScreen(
                                             currentUserId = user.id,
                                             loadHistory = { AppContainer.seatMapRepository.getPublishedHistory() },
-                                            studentsMap = classmates.associateBy { it.id } + (user.id to user) + seatMapDummies.associateBy { it.id }.mapValues { it.value.asUser() },
-                                            classmates = classmates.filter { it.id != user.id },
+                                            studentsMap = memoizedStudentsMap,
+                                            classmates = otherClassmates,
                                             currentVotes = socialVotes,
                                             onVoteChanged = { targetId, score ->
                                                 // Aggiornamento ottimistico: la scelta si vede subito e la
@@ -4016,10 +4076,6 @@ fun MainAppShell(
                                         )
                                     } else {
                                         Column(modifier = Modifier.fillMaxSize()) {
-                                            val memoizedStudentsMap = remember(classmates, user, seatMapDummies) {
-                                                classmates.associateBy { it.id } + (user.id to user) +
-                                                    seatMapDummies.associateBy { it.id }.mapValues { it.value.asUser() }
-                                            }
                                             SeatMapScreen(
                                                 currentUserId = user.id,
                                                 isRepresentative = isRepresentative,
@@ -4248,6 +4304,7 @@ fun MainAppShell(
                                                             seatMapOptimizerRowResets = rowResets
                                                             seatMapOptimizerWeights = weights
                                                             seatMapOptimizerIsSmallClass = seatMapGenerationStudents.size < 22
+                                                            var lastProgressMark = kotlin.time.TimeSource.Monotonic.markNow()
                                                             val computed = withContext(Dispatchers.Default) {
                                                                 AppContainer.seatMapRepository.generateThreeProposals(
                                                                     students = seatMapGenerationStudents,
@@ -4266,8 +4323,11 @@ fun MainAppShell(
                                                                     onBest = {
                                                                         withContext(Dispatchers.Main) { hasCurrentSeatMapResult = true }
                                                                     },
-                                                                    onProgress = { completed, _ ->
-                                                                        withContext(Dispatchers.Main) { seatMapSearchesCompleted = completed }
+                                                                    onProgress = { completed, total ->
+                                                                        if (completed == 0 || completed == total || lastProgressMark.elapsedNow().inWholeMilliseconds >= 50L) {
+                                                                            lastProgressMark = kotlin.time.TimeSource.Monotonic.markNow()
+                                                                            withContext(Dispatchers.Main) { seatMapSearchesCompleted = completed }
+                                                                        }
                                                                     }
                                                                 )
                                                             }
@@ -4349,35 +4409,33 @@ fun MainAppShell(
                                             }
                                         }
                                     )
-                                    androidx.compose.animation.AnimatedVisibility(
-                                        visible=!isClassSearchOpen,
-                                        enter=androidx.compose.animation.expandVertically(circolareplus.design.ailaSpatialSpring()) + androidx.compose.animation.fadeIn(circolareplus.design.ailaFadeSpec(180)) + androidx.compose.animation.slideInVertically(initialOffsetY={-it/8}),
-                                        exit=androidx.compose.animation.fadeOut(circolareplus.design.ailaFadeSpec(100)) + androidx.compose.animation.shrinkVertically(circolareplus.design.ailaSpatialSpring()) + androidx.compose.animation.slideOutVertically(targetOffsetY={-it})
-                                    ) {
+                                    val classSectionLabels = remember { ClassSection.entries.map { it.title } }
+                                    val unreadClassSectionIndices = remember(unreadClassSections) {
+                                        unreadClassSections.mapTo(mutableSetOf()) { it.ordinal }
+                                    }
+                                    val classSegmentedTabs: @Composable () -> Unit = {
                                         circolareplus.design.AilaSegmentedTabs(
-                                            labels = ClassSection.entries.map { it.title },
+                                            labels = classSectionLabels,
                                             selectedIndex = classSection.ordinal,
-                                            unreadIndices = unreadClassSections.mapTo(mutableSetOf()) { it.ordinal },
+                                            unreadIndices = unreadClassSectionIndices,
                                             onSelect = { classSection = ClassSection.entries[it] },
                                             modifier = Modifier.fillMaxWidth().padding(horizontal = if(AppTheme.isNothing) 20.dp else AppTheme.Space16).padding(bottom = AppTheme.Space12)
                                         )
                                     }
+                                    if (AppTheme.liteEffects) {
+                                        if (!isClassSearchOpen) classSegmentedTabs()
+                                    } else {
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visible=!isClassSearchOpen,
+                                            enter=androidx.compose.animation.expandVertically(circolareplus.design.ailaSpatialSpring()) + androidx.compose.animation.fadeIn(circolareplus.design.ailaFadeSpec(180)) + androidx.compose.animation.slideInVertically(initialOffsetY={-it/8}),
+                                            exit=androidx.compose.animation.fadeOut(circolareplus.design.ailaFadeSpec(100)) + androidx.compose.animation.shrinkVertically(circolareplus.design.ailaSpatialSpring()) + androidx.compose.animation.slideOutVertically(targetOffsetY={-it})
+                                        ) {
+                                            classSegmentedTabs()
+                                        }
+                                    }
                                 }
                                 circolareplus.platform.PlatformBackHandler(enabled=isClassSearchOpen && selectedTab==MainTab.CLASS && shellRoute==ShellRoute.TABS) {isClassSearchOpen=false}
-                                androidx.compose.animation.AnimatedVisibility(
-                                    visible=isClassSearchOpen,
-                                    modifier=Modifier.fillMaxWidth().weight(1f),
-                                    enter=androidx.compose.animation.expandVertically(circolareplus.design.ailaSpatialSpring()) + androidx.compose.animation.fadeIn(circolareplus.design.ailaFadeSpec(180)) + androidx.compose.animation.slideInVertically(initialOffsetY={-it/8}),
-                                    exit=androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if(AppTheme.reduceMotion) 0 else 180)) +
-                                        androidx.compose.animation.shrinkVertically(
-                                            animationSpec=androidx.compose.animation.core.tween(if(AppTheme.reduceMotion) 0 else 260, easing=androidx.compose.animation.core.LinearOutSlowInEasing),
-                                            shrinkTowards=androidx.compose.ui.Alignment.Bottom
-                                        ) +
-                                        androidx.compose.animation.slideOutVertically(
-                                            animationSpec=androidx.compose.animation.core.tween(if(AppTheme.reduceMotion) 0 else 260, easing=androidx.compose.animation.core.LinearOutSlowInEasing),
-                                            targetOffsetY={-it}
-                                        )
-                                ) {
+                                val classSearchPanelContent: @Composable () -> Unit = {
                                     ClassSearchPanel(onOpen={hit->
                                         isClassSearchOpen=false
                                         when(hit.kind) {
@@ -4394,15 +4452,33 @@ fun MainAppShell(
                                         }
                                     })
                                 }
+                                if (AppTheme.liteEffects) {
+                                    if (isClassSearchOpen) {
+                                        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                                            classSearchPanelContent()
+                                        }
+                                    }
+                                } else {
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible=isClassSearchOpen,
+                                        modifier=Modifier.fillMaxWidth().weight(1f),
+                                        enter=androidx.compose.animation.expandVertically(circolareplus.design.ailaSpatialSpring()) + androidx.compose.animation.fadeIn(circolareplus.design.ailaFadeSpec(180)) + androidx.compose.animation.slideInVertically(initialOffsetY={-it/8}),
+                                        exit=androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if(AppTheme.reduceMotion) 0 else 180)) +
+                                            androidx.compose.animation.shrinkVertically(
+                                                animationSpec=androidx.compose.animation.core.tween(if(AppTheme.reduceMotion) 0 else 260, easing=androidx.compose.animation.core.LinearOutSlowInEasing),
+                                                shrinkTowards=androidx.compose.ui.Alignment.Bottom
+                                            ) +
+                                            androidx.compose.animation.slideOutVertically(
+                                                animationSpec=androidx.compose.animation.core.tween(if(AppTheme.reduceMotion) 0 else 260, easing=androidx.compose.animation.core.LinearOutSlowInEasing),
+                                                targetOffsetY={-it}
+                                            )
+                                    ) {
+                                        classSearchPanelContent()
+                                    }
+                                }
                                 // Dissolvenza tra le due sezioni: prima il contenuto veniva
                                 // sostituito di colpo, e con liste lunghe sembrava un salto.
-                                if(!isClassSearchOpen) androidx.compose.animation.Crossfade(
-                                    targetState = classSection,
-                                    animationSpec = androidx.compose.animation.core.tween(
-                                        durationMillis=if(AppTheme.reduceMotion) 0 else if(AppTheme.isGlass) 140 else 200
-                                    ),
-                                    label = "classSection"
-                                ) { section ->
+                                val renderClassSection: @Composable (ClassSection) -> Unit = { section ->
                                 when (section) {
                                     ClassSection.CIRCULARS -> {
                                         LoadableContent(
@@ -4552,6 +4628,21 @@ fun MainAppShell(
                                         }
                                     }
                                 }
+                                }
+                                if (!isClassSearchOpen) {
+                                    if (AppTheme.liteEffects || AppTheme.reduceMotion) {
+                                        renderClassSection(classSection)
+                                    } else {
+                                        androidx.compose.animation.Crossfade(
+                                            targetState = classSection,
+                                            animationSpec = androidx.compose.animation.core.tween(
+                                                durationMillis = if (AppTheme.isGlass) 140 else 200
+                                            ),
+                                            label = "classSection"
+                                        ) { section ->
+                                            renderClassSection(section)
+                                        }
+                                    }
                                 }
                             }
                             if (circularsPane) {
@@ -4842,10 +4933,16 @@ fun MainAppShell(
                                         androidx.compose.animation.AnimatedVisibility(
                                             visibleState = historyTransition,
                                             modifier = Modifier.fillMaxSize(),
-                                            enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec())
-                                                else androidx.compose.animation.slideInVertically(ailaMoveSpec(AilaDuration.Standard)) { it } + fadeIn(ailaFadeSpec(AilaDuration.Quick)),
-                                            exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
-                                                else androidx.compose.animation.slideOutVertically(ailaMoveSpec(AilaDuration.Quick)) { it } + fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                            enter = when {
+                                                AppTheme.reduceMotion -> fadeIn(ailaFadeSpec())
+                                                AppTheme.liteEffects -> androidx.compose.animation.slideInVertically(ailaMoveSpec(AilaDuration.Quick)) { it }
+                                                else -> androidx.compose.animation.slideInVertically(ailaMoveSpec(AilaDuration.Standard)) { it } + fadeIn(ailaFadeSpec(AilaDuration.Quick))
+                                            },
+                                            exit = when {
+                                                AppTheme.reduceMotion -> fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                                AppTheme.liteEffects -> androidx.compose.animation.slideOutVertically(ailaMoveSpec(AilaDuration.Quick)) { it }
+                                                else -> androidx.compose.animation.slideOutVertically(ailaMoveSpec(AilaDuration.Quick)) { it } + fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                            }
                                         ) {
                                             androidx.compose.runtime.CompositionLocalProvider(
                                                 circolareplus.design.LocalBottomBarPadding provides 0.dp,
@@ -6067,6 +6164,8 @@ fun MainAppShell(
                                             val slots = draft.requestedDeskSlots ?: draft.proposals.firstOrNull()?.assignments?.map {
                                                 SeatMapOptimizer.DeskSlot(it.row, it.column, it.seats)
                                             }
+                                            var lastCompletedSearches = 0
+                                            var lastProgressMark = kotlin.time.TimeSource.Monotonic.markNow()
                                             val generated = withContext(Dispatchers.Default) {
                                                 AppContainer.seatMapRepository.generateThreeProposals(
                                                     students = students, profiles = draft.profiles,
@@ -6084,11 +6183,16 @@ fun MainAppShell(
                                                                 .sortedWith(circolareplus.algorithms.SeatMapRanking.bestFirst)
                                                         }
                                                     },
-                                                    onProgress = { completed, _ ->
-                                                        withContext(Dispatchers.Main) { seatMapSearchesCompleted = completed }
+                                                    onProgress = { completed, total ->
+                                                        lastCompletedSearches = completed
+                                                        if (completed == 0 || completed == total || lastProgressMark.elapsedNow().inWholeMilliseconds >= 50L) {
+                                                            lastProgressMark = kotlin.time.TimeSource.Monotonic.markNow()
+                                                            withContext(Dispatchers.Main) { seatMapSearchesCompleted = completed }
+                                                        }
                                                     }
                                                 )
                                             }
+                                            seatMapSearchesCompleted = lastCompletedSearches
                                             val ranking = circolareplus.algorithms.SeatMapRanking
                                             val oldBest = draft.proposals.minWithOrNull(ranking.bestFirst)
                                             val newBest = generated.minWithOrNull(ranking.bestFirst)
@@ -6450,9 +6554,22 @@ fun MainAppShell(
                 confirmButton = { androidx.compose.material3.TextButton(onClick = { circolareplus.platform.IncomingContentInbox.clear() }) { Text("Chiudi") } }
             )
         }
-        val acaPageContext=("Schermata: $shellRoute; sezione: $selectedTab / $classSection\n"+
-            (selectedCircularForDetail?:paneCircular)?.let{"Circolare ${it.number}: ${it.title}\n${classifications[it.number]?.personalSummary.orEmpty()}"}.orEmpty()+
-            eventDetailToShow?.toString().orEmpty()+when { shellRoute == ShellRoute.FORUM || (shellRoute == ShellRoute.TABS && selectedTab == MainTab.CLASS && classSection == ClassSection.PERE) -> acaForumContext; shellRoute == ShellRoute.CONTENT -> acaDocumentContext; else -> "" }).take(12_000)
+        val activeCircularForAca = selectedCircularForDetail ?: paneCircular
+        val activeCircularSummaryForAca = activeCircularForAca?.let { classifications[it.number]?.personalSummary }
+        val acaPageContext = remember(
+            shellRoute, selectedTab, classSection,
+            activeCircularForAca?.number, activeCircularForAca?.title, activeCircularSummaryForAca,
+            eventDetailToShow, acaForumContext, acaDocumentContext
+        ) {
+            ("Schermata: $shellRoute; sezione: $selectedTab / $classSection\n" +
+                activeCircularForAca?.let { "Circolare ${it.number}: ${it.title}\n${activeCircularSummaryForAca.orEmpty()}" }.orEmpty() +
+                eventDetailToShow?.toString().orEmpty() +
+                when {
+                    shellRoute == ShellRoute.FORUM || (shellRoute == ShellRoute.TABS && selectedTab == MainTab.CLASS && classSection == ClassSection.PERE) -> acaForumContext
+                    shellRoute == ShellRoute.CONTENT -> acaDocumentContext
+                    else -> ""
+                }).take(12_000)
+        }
         val acaHasDocument = shellRoute == ShellRoute.CONTENT || selectedCircularForDetail != null || paneCircular != null
         val acaAutoContext = acaHasDocument || shellRoute == ShellRoute.FORUM || (shellRoute == ShellRoute.TABS && selectedTab == MainTab.CLASS && classSection == ClassSection.PERE)
         val acaContextPermitted = circolareplus.ai.AcaPolicyState.preferences.let { p ->
@@ -6839,7 +6956,9 @@ internal fun AddCalendarEventDialog(
         }
     }
     // Ore di lezione della classe: 5 (8-13) o 6 (8-14).
-    val maxHours = circolareplus.data.SchoolTimetable.maxHours(classLabel) ?: circolareplus.data.ClassSchedule.lessonHours
+    val maxHours = remember(classLabel) {
+        circolareplus.data.SchoolTimetable.maxHours(classLabel) ?: circolareplus.data.ClassSchedule.lessonHours
+    }
     // Le ore di lezione scelte, scritte come le vede la classe: "3ª ora" o "Dalla 2ª alla 4ª ora".
     var aiClockTime by remember { mutableStateOf("") }
     val time = remember(fromHour, toHour, aiClockTime) { lessonHoursLabel(fromHour, toHour).ifBlank { aiClockTime } }
@@ -6872,20 +6991,6 @@ internal fun AddCalendarEventDialog(
     }
     var isGeneratingEvent by remember { mutableStateOf(false) }
     var eventGenerationJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    // Solo per il messaggio "sto ancora elaborando" sotto al pulsante: sull'AI locale una
-    // generazione può durare fino a 90 secondi (vedi GENERATION_TIMEOUT_MILLIS in
-    // LocalAiClassifier), e senza un segnale che si muove il pulsante "Generando..." fermo per
-    // decine di secondi sembra bloccato, non lento.
-    var generatingElapsedSeconds by remember { mutableStateOf(0) }
-    LaunchedEffect(isGeneratingEvent) {
-        if (isGeneratingEvent) {
-            generatingElapsedSeconds = 0
-            while (isGeneratingEvent) {
-                kotlinx.coroutines.delay(1000)
-                generatingElapsedSeconds++
-            }
-        }
-    }
 
     val scope = rememberCoroutineScope()
     // Material: il foglio nasce dal "+" toccato (come ricerca e notifiche nella Home) e ci rientra;
@@ -6915,33 +7020,45 @@ internal fun AddCalendarEventDialog(
         if (closeRequested) closeAnimated()
     }
 
-    val dateLabel = selectedDateMillis?.let { millis ->
-        val civil = circolareplus.util.parseIsoDate(epochMillisToIsoDate(millis))
-        if (civil != null) {
-            val weekday = circolareplus.util.ITALIAN_WEEKDAYS.getOrNull(circolareplus.util.weekdayOf(civil))?.take(3) ?: ""
-            val month = circolareplus.util.ITALIAN_MONTHS.getOrNull(civil.month)?.lowercase() ?: ""
-            "$weekday ${civil.day} $month ${civil.year}"
-        } else "Scegli una data"
-    } ?: "Scegli una data"
+    val dateLabel = remember(selectedDateMillis) {
+        selectedDateMillis?.let { millis ->
+            val civil = circolareplus.util.parseIsoDate(epochMillisToIsoDate(millis))
+            if (civil != null) {
+                val weekday = circolareplus.util.ITALIAN_WEEKDAYS.getOrNull(circolareplus.util.weekdayOf(civil))?.take(3) ?: ""
+                val month = circolareplus.util.ITALIAN_MONTHS.getOrNull(civil.month)?.lowercase() ?: ""
+                "$weekday ${civil.day} $month ${civil.year}"
+            } else "Scegli una data"
+        } ?: "Scegli una data"
+    }
+    val endDateLabel = remember(selectedEndDateMillis, selectedDateMillis) {
+        selectedEndDateMillis?.let { millis ->
+            val civil = circolareplus.util.parseIsoDate(epochMillisToIsoDate(millis))
+            if (civil != null) "${civil.day} ${circolareplus.util.ITALIAN_MONTHS.getOrNull(civil.month)?.lowercase().orEmpty()} ${civil.year}" else "Scegli la data finale"
+        } ?: if (selectedDateMillis == null) "Scegli prima una data di inizio" else "Scegli la data finale"
+    }
 
     val startDateMillis = selectedDateMillis
     val endDateMillis = selectedEndDateMillis
     val maxEndDateMillis = startDateMillis?.plus(EVENT_MAX_RANGE_DAYS * EVENT_DAY_MILLIS)
-    val eventRangeDays = if (startDateMillis != null) {
-        (((endDateMillis ?: startDateMillis) - startDateMillis) / EVENT_DAY_MILLIS)
-            .toInt().coerceAtLeast(0) + 1
-    } else 1
-    val eventOccurrenceCount = when (repeatFrequency) {
-        "DAILY" -> eventRangeDays
-        "WEEKLY" -> (eventRangeDays - 1) / 7 + 1
-        "CUSTOM" -> if (startDateMillis == null || endDateMillis == null) 0 else {
-            val firstDay = (startDateMillis / EVENT_DAY_MILLIS).toInt()
-            val lastDay = (endDateMillis / EVENT_DAY_MILLIS).toInt()
-            (firstDay..lastDay).count { day ->
-                circolareplus.util.weekdayOf(circolareplus.util.civilFromEpochMillis(day.toLong() * EVENT_DAY_MILLIS)) in customWeekdays
+    val eventRangeDays = remember(startDateMillis, endDateMillis) {
+        if (startDateMillis != null) {
+            (((endDateMillis ?: startDateMillis) - startDateMillis) / EVENT_DAY_MILLIS)
+                .toInt().coerceAtLeast(0) + 1
+        } else 1
+    }
+    val eventOccurrenceCount = remember(repeatFrequency, eventRangeDays, startDateMillis, endDateMillis, customWeekdays) {
+        when (repeatFrequency) {
+            "DAILY" -> eventRangeDays
+            "WEEKLY" -> (eventRangeDays - 1) / 7 + 1
+            "CUSTOM" -> if (startDateMillis == null || endDateMillis == null) 0 else {
+                val firstDay = (startDateMillis / EVENT_DAY_MILLIS).toInt()
+                val lastDay = (endDateMillis / EVENT_DAY_MILLIS).toInt()
+                (firstDay..lastDay).count { day ->
+                    circolareplus.util.weekdayOf(circolareplus.util.civilFromEpochMillis(day.toLong() * EVENT_DAY_MILLIS)) in customWeekdays
+                }
             }
+            else -> eventRangeDays
         }
-        else -> eventRangeDays
     }
 
     // submit estratto in funzione locale: il ramo iOS lo richiama anche dal "Fine" dell'intestazione,
@@ -7113,405 +7230,103 @@ internal fun AddCalendarEventDialog(
             // Colonna propria: AnimatedContent impila i figli come una Box, senza questa si sovrapporrebbero.
             Column(modifier = Modifier.fillMaxWidth()) {
             when (shownStep) {
-                EventCreationStep.MENU -> {
-                    Text(
-                        text = "Come vuoi crearlo?",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = AppTheme.TextMuted,
-                        modifier = Modifier.ailaSheetReveal(0).padding(bottom = AppTheme.Space16)
-                    )
-                    // Le due card alla stessa altezza: quella con la descrizione piu' lunga decide, l'altra
-                    // si allunga (prima la seconda restava piu' bassa).
-                    Row(
-                        modifier = Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Max),
-                        horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12)
-                    ) {
-                        EventCreationOptionCard(
-                            title = "AILA Assistant",
-                            subtitle = "Descrivi l’evento e controlla i campi compilati",
-                            highlighted = true,
-                            icon = { color ->
-                                circolareplus.design.AilaAssistantMark(
-                                    size = 20.dp,
-                                    brush = androidx.compose.ui.graphics.SolidColor(color)
-                                )
-                            },
-                            modifier = Modifier.weight(1f).fillMaxHeight().ailaSheetReveal(1),
-                            onClick = { step = EventCreationStep.ASSISTANT }
-                        )
-                        EventCreationOptionCard(
-                            title = "Crea manualmente",
-                            subtitle = "Inserisci i dettagli da solo",
-                            highlighted = false,
-                            icon = { color -> AppIcons.Pencil(modifier = Modifier.size(20.dp), color = color) },
-                            modifier = Modifier.weight(1f).fillMaxHeight().ailaSheetReveal(2),
-                            onClick = { step = EventCreationStep.MANUAL }
-                        )
-                    }
-                }
+                EventCreationStep.MENU -> AddEventMenuStep(
+                    onSelectAssistant = { step = EventCreationStep.ASSISTANT },
+                    onSelectManual = { step = EventCreationStep.MANUAL }
+                )
 
-                EventCreationStep.ASSISTANT -> {
-                    Text(
-                        text = "Descrivi l’evento. Compilerò i dettagli: potrai modificarli prima di aggiungerlo al calendario.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = AppTheme.TextMuted,
-                        modifier = Modifier.ailaSheetReveal(0).padding(bottom = AppTheme.Space12)
-                    )
-                    OutlinedTextField(
-                        value = aiPrompt,
-                        onValueChange = { aiPrompt = it },
-                        enabled = !isGeneratingEvent,
-                        placeholder = { Text("Es. Inserisci la verifica di matematica di venerdì alle 10") },
-                        minLines = 3,
-                        colors = circolareplus.design.ailaFieldColors(),
-                        shape = RoundedCornerShape(AppTheme.SmallElementRadius),
-                        modifier = Modifier.fillMaxWidth().ailaSheetReveal(1)
-                    )
-                    Spacer(modifier = Modifier.height(AppTheme.Space16))
-                    Text(
-                        text = "Esempi rapidi",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AppTheme.TextMuted,
-                        modifier = Modifier.ailaSheetReveal(2).padding(bottom = AppTheme.Space8)
-                    )
-                    Column(
-                        modifier = Modifier.ailaSheetReveal(3),
-                        verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)
-                    ) {
-                        AI_PROMPT_EXAMPLES.forEach { example ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(AppTheme.SmallElementRadius))
-                                    .background(AppTheme.TintSlate)
-                                    .clickable { aiPrompt = example }
-                                    .padding(horizontal = AppTheme.Space12, vertical = AppTheme.Space12),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AppIcons.Sparkle(modifier = Modifier.size(13.dp), color = AppTheme.TintVioletInk)
-                                Spacer(modifier = Modifier.width(AppTheme.Space8))
-                                Text(text = "\"$example\"", style = MaterialTheme.typography.bodyMedium, color = AppTheme.TextDark)
+                EventCreationStep.ASSISTANT -> AddEventAssistantStep(
+                    aiPrompt = aiPrompt,
+                    onAiPromptChange = { aiPrompt = it },
+                    isGeneratingEvent = isGeneratingEvent,
+                    aiGenerationError = aiGenerationError,
+                    onGenerate = {
+                        isGeneratingEvent = true
+                        aiGenerationError = null
+                        eventGenerationJob = scope.launch {
+                            try {
+                                val preferences = circolareplus.ai.AcaPolicyState.preferences
+                                if (!preferences.allows("CALENDAR")) {
+                                    aiGenerationError = "Attiva il servizio Calendario in Impostazioni → AI."
+                                    return@launch
+                                }
+                                val prompt = selectedDateMillis?.let {
+                                    "Giorno scelto nel calendario: ${epochMillisToIsoDate(it)}. Usa questo giorno se la richiesta non specifica una data.\n"
+                                }.orEmpty() + aiPrompt
+                                val draft = aiEventDraftFromAi(AppContainer.newAiClassifier().parseEventPrompt(prompt))
+                                if (draft.title.isBlank()) {
+                                    aiGenerationError = "Non riesco a compilare l’evento. Controlla il modello e i consensi in Impostazioni → AI, oppure riprova."
+                                    return@launch
+                                }
+                                title = draft.title
+                                subject = draft.subject
+                                notes = draft.notes.orEmpty()
+                                category = draft.category
+                                selectedDateMillis = draft.dateMillis ?: selectedDateMillis
+                                fromHour = draft.fromHour?.coerceIn(1, maxHours)
+                                toHour = draft.toHour?.coerceIn(fromHour ?: 1, maxHours) ?: fromHour
+                                aiClockTime = if (fromHour == null) draft.time.orEmpty() else ""
+                                aiFilled = true
+                                step = EventCreationStep.MANUAL
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                aiGenerationError = "Non riesco a compilare l’evento. Riprova."
+                            } finally {
+                                isGeneratingEvent = false
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(AppTheme.Space20))
-                    circolareplus.design.AilaPrimaryButton(
-                        text = "Compila i dettagli",
-                        onClick = {
-                            isGeneratingEvent = true
-                            aiGenerationError = null
-                            eventGenerationJob = scope.launch {
-                                try {
-                                    val preferences = circolareplus.ai.AcaPolicyState.preferences
-                                    if (!preferences.allows("CALENDAR")) {
-                                        aiGenerationError = "Attiva il servizio Calendario in Impostazioni → AI."
-                                        return@launch
-                                    }
-                                    val prompt = selectedDateMillis?.let {
-                                        "Giorno scelto nel calendario: ${epochMillisToIsoDate(it)}. Usa questo giorno se la richiesta non specifica una data.\n"
-                                    }.orEmpty() + aiPrompt
-                                    val draft = aiEventDraftFromAi(AppContainer.newAiClassifier().parseEventPrompt(prompt))
-                                    if (draft.title.isBlank()) {
-                                        aiGenerationError = "Non riesco a compilare l’evento. Controlla il modello e i consensi in Impostazioni → AI, oppure riprova."
-                                        return@launch
-                                    }
-                                    title = draft.title
-                                    subject = draft.subject
-                                    notes = draft.notes.orEmpty()
-                                    category = draft.category
-                                    selectedDateMillis = draft.dateMillis ?: selectedDateMillis
-                                    fromHour = draft.fromHour?.coerceIn(1, maxHours)
-                                    toHour = draft.toHour?.coerceIn(fromHour ?: 1, maxHours) ?: fromHour
-                                    aiClockTime = if (fromHour == null) draft.time.orEmpty() else ""
-                                    aiFilled = true
-                                    step = EventCreationStep.MANUAL
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    aiGenerationError = "Non riesco a compilare l’evento. Riprova."
-                                } finally {
-                                    isGeneratingEvent = false
-                                }
-                            }
-                        },
-                        enabled = aiPrompt.isNotBlank() && !isGeneratingEvent,
-                        fillMaxWidth = true,
-                        icon = { color -> AppIcons.Sparkle(modifier = Modifier.size(14.dp), color = color) }
-                    )
-                    aiGenerationError?.let {
-                        Text(it, color = AppTheme.TintRedInk, style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(top = AppTheme.Space12))
-                    }
-                    if (isGeneratingEvent) {
-                        Spacer(modifier = Modifier.height(AppTheme.Space12))
-                        // Lo stesso segno dell'attesa nella chat dell'Assistant: l'onda del marchio
-                        // che si muove dice "sta lavorando" anche quando l'AI locale ci mette un minuto.
-                        circolareplus.design.AilaAssistantWave(
-                            active = true,
-                            size = 22.dp,
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        )
-                        Spacer(modifier = Modifier.height(AppTheme.Space8))
-                        Text(
-                            text = if (generatingElapsedSeconds < 5) {
-                                "Sto leggendo la richiesta..."
-                            } else {
-                                "Con l'AI locale può richiedere fino a un minuto ($generatingElapsedSeconds s) — resta in attesa, sta ancora lavorando."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AppTheme.TextMuted,
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
-                    }
-                }
+                )
 
-                EventCreationStep.MANUAL -> {
-                    if (aiFilled) {
-                        circolareplus.design.AilaAssistantBadge(
-                            text = "Generato da AILA Assistant",
-                            modifier = Modifier.ailaSheetReveal(0).padding(bottom = AppTheme.Space12)
-                        )
-                    }
-                    EventFormTextField(
-                        value = title, onValueChange = { title = it },
-                        label = "Titolo", placeholder = "Es. Verifica di inglese",
-                        modifier = Modifier.fillMaxWidth().ailaSheetReveal(1)
-                    )
-                    Spacer(modifier = Modifier.height(AppTheme.Space16))
-                    EventFormValueRow(
-                        label = "Data",
-                        value = dateLabel.replaceFirstChar { it.uppercase() },
-                        onClick = { showDatePicker = true },
-                        icon = { AppIcons.Calendar(Modifier.size(20.dp), color = AppTheme.PrimaryBlue) },
-                        modifier = Modifier.ailaSheetReveal(2)
-                    )
-                    Spacer(modifier = Modifier.height(AppTheme.Space16))
-                    val lessonsForDate = selectedDateMillis?.let { millis ->
-                        circolareplus.data.SchoolTimetable.lessons(classLabel, epochMillisToIsoDate(millis))
-                    }.orEmpty()
-                    EventSubjectAutocomplete(
-                        value = subject,
-                        onValueChange = { subject = it },
-                        lessons = lessonsForDate,
-                        selectedLesson = timetableSelection?.second?.takeIf { lesson ->
-                            timetableSelection?.first == selectedDateMillis &&
-                                subject.equals(lesson.subject, ignoreCase = true) &&
-                                fromHour == lesson.fromHour && toHour == lesson.toHour
-                        },
-                        hasDate = selectedDateMillis != null,
-                        onSelect = { lesson ->
-                            subject = lesson.subject.lowercase().replaceFirstChar { it.uppercase() }
-                            if (repeatFrequency != "CUSTOM") {
-                                timetableSelection = selectedDateMillis to lesson
-                                fromHour = lesson.fromHour
-                                toHour = lesson.toHour
-                                aiClockTime = ""
-                            }
-                        },
-                        fillHours = repeatFrequency != "CUSTOM",
-                        modifier = Modifier.fillMaxWidth().ailaSheetReveal(3)
-                    )
-                    Spacer(modifier = Modifier.height(AppTheme.Space16))
-                    // Ore della classe, modificabili anche dopo il completamento dalla materia.
-                    if (repeatFrequency != "CUSTOM") {
-                    if (aiClockTime.isNotBlank() && fromHour == null) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Orario: $aiClockTime", Modifier.weight(1f), color = AppTheme.TextDark)
-                            circolareplus.design.AilaTextButton(onClick = { aiClockTime = "" }) { Text("Rimuovi orario") }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().ailaSheetReveal(3),
-                        horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12)
-                    ) {
-                        HourDropdown(
-                            label = "Da",
-                            value = fromHour,
-                            maxHour = maxHours,
-                            expanded = expandedHourPicker == "FROM",
-                            onToggle = { expandedHourPicker = if (expandedHourPicker == "FROM") null else "FROM" },
-                            onSelect = {
-                                fromHour = it
-                                if (toHour != null && toHour!! < it) toHour = it
-                                expandedHourPicker = null
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        HourDropdown(
-                            label = "A",
-                            value = toHour,
-                            minHour = fromHour ?: 1,
-                            maxHour = maxHours,
-                            expanded = expandedHourPicker == "TO",
-                            onToggle = { expandedHourPicker = if (expandedHourPicker == "TO") null else "TO" },
-                            onSelect = { toHour = it; expandedHourPicker = null },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    }
-                    if (isPastDate) {
-                        Text(
-                            text = "Questa data è già passata: scegli oggi o un giorno futuro.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AppTheme.TintRedInk,
-                            modifier = Modifier.padding(top = AppTheme.Space8)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(AppTheme.Space16))
-                    EventFormDropdown(
-                        label = "Tipo di evento",
-                        options = EVENT_CATEGORY_ORDER.map { eventCategoryLabel(it) },
-                        selectedIndex = EVENT_CATEGORY_ORDER.indexOf(category),
-                        onSelect = { category = EVENT_CATEGORY_ORDER[it] },
-                        modifier = Modifier.fillMaxWidth().ailaSheetReveal(4)
-                    )
-                    Spacer(modifier = Modifier.height(AppTheme.Space16))
-                    val durationOptions = listOf(
-                        "NONE" to "Un solo giorno", "RANGE" to "Più giorni consecutivi",
-                        "DAILY" to "Ogni giorno", "WEEKLY" to "Ogni settimana", "CUSTOM" to "Personalizzata"
-                    )
-                    val durationMode = if (repeatFrequency == "NONE" &&
-                        (showMultiDayOptions || selectedEndDateMillis != null)) "RANGE" else repeatFrequency
-                    EventFormDropdown(
-                        label = "Durata e ripetizione",
-                        options = durationOptions.map { it.second },
-                        selectedIndex = durationOptions.indexOfFirst { it.first == durationMode },
-                        onSelect = {
-                            val mode = durationOptions[it].first
-                            showMultiDayOptions = mode == "RANGE"
-                            repeatFrequency = if (mode == "RANGE") "NONE" else mode
-                            if (mode == "NONE") selectedEndDateMillis = null
-                            expandedHourPicker = null
-                        },
-                        modifier = Modifier.fillMaxWidth().ailaSheetReveal(4)
-                    )
-                    if (repeatFrequency == "CUSTOM") {
-                        Spacer(modifier = Modifier.height(AppTheme.Space12))
-                        Text("Giorni e orari", style = MaterialTheme.typography.labelMedium, color = AppTheme.TextMuted)
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth().padding(top = AppTheme.Space8),
-                            horizontalArrangement = Arrangement.spacedBy(AppTheme.Space8),
-                            verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)
-                        ) {
-                            circolareplus.util.ITALIAN_WEEKDAYS.forEachIndexed { index, day ->
-                                circolareplus.design.AnimatedFilterChip(
-                                    label = day.take(3).replaceFirstChar { it.uppercase() },
-                                    isSelected = index in customWeekdays,
-                                    onClick = {
-                                        customWeekdays = if (index in customWeekdays) customWeekdays - index else customWeekdays + index
-                                        if (index !in customWeekdays) customTimes = customTimes + (index to null)
-                                    }
-                                )
-                            }
-                        }
-                        customWeekdays.sorted().forEach { weekday ->
-                            Row(modifier = Modifier.fillMaxWidth().padding(top = AppTheme.Space8), verticalAlignment = Alignment.CenterVertically) {
-                                Text(circolareplus.util.ITALIAN_WEEKDAYS[weekday].replaceFirstChar { it.uppercase() }, modifier = Modifier.weight(1f), color = AppTheme.TextDark)
-                                HourDropdown(
-                                    label = "Ora",
-                                    modifier = Modifier.weight(1f),
-                                    value = customTimes[weekday],
-                                    maxHour = maxHours,
-                                    expanded = expandedHourPicker == "CUSTOM_$weekday",
-                                    onToggle = { expandedHourPicker = if (expandedHourPicker == "CUSTOM_$weekday") null else "CUSTOM_$weekday" },
-                                    onSelect = { customTimes = customTimes + (weekday to it); expandedHourPicker = null }
-                                )
-                            }
-                        }
-                    }
-                    val endDateLabel = selectedEndDateMillis?.let { millis ->
-                        val civil = circolareplus.util.parseIsoDate(epochMillisToIsoDate(millis))
-                        if (civil != null) "${civil.day} ${circolareplus.util.ITALIAN_MONTHS.getOrNull(civil.month)?.lowercase().orEmpty()} ${civil.year}" else "Scegli la data finale"
-                    } ?: if (selectedDateMillis == null) "Scegli prima una data di inizio" else "Scegli la data finale"
-                    if (repeatFrequency != "NONE" || showMultiDayOptions || selectedEndDateMillis != null) {
-                    Spacer(modifier = Modifier.height(AppTheme.Space12))
-                    EventFormValueRow(
-                        label = if (repeatFrequency == "NONE") "Giorni consecutivi fino al" else "Ripeti fino al",
-                        value = endDateLabel,
-                        enabled = selectedDateMillis != null,
-                        onClick = { showEndDatePicker = true },
-                        icon = { AppIcons.Calendar(Modifier.size(20.dp), color = AppTheme.PrimaryBlue) }
-                    )
-                    Text(
-                        text = when {
-                            selectedDateMillis == null -> "Scegli la data dell'evento prima di impostare la fine."
-                            repeatFrequency == "NONE" && selectedEndDateMillis == null -> "Scegli una data finale per estendere l’evento."
-                            repeatFrequency == "NONE" -> "$eventRangeDays giorni consecutivi · massimo un anno."
-                            selectedEndDateMillis == null -> "Scegli quando terminare: massimo un anno dalla prima data."
-                            else -> "$eventOccurrenceCount ${if (eventOccurrenceCount == 1) "occorrenza" else "occorrenze"} · massimo un anno."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AppTheme.TextMuted,
-                        modifier = Modifier.padding(start = AppTheme.Space12, top = AppTheme.Space8)
-                    )
-                    }
-                    Spacer(modifier = Modifier.height(AppTheme.Space16))
-                    EventFormTextField(
-                        value = notes, onValueChange = { notes = it },
-                        label = "Note (facoltative)", placeholder = "Aggiungi una nota",
-                        singleLine = false,
-                        modifier = Modifier.fillMaxWidth().ailaSheetReveal(5)
-                    )
-                    Spacer(modifier = Modifier.height(AppTheme.Space16))
-                    EventFormDropdown(
-                        label = "Destinatari",
-                        options = listOf("Tutta la classe", "Persone specifiche"),
-                        selectedIndex = if (isForAllClass) 0 else 1,
-                        onSelect = {
-                            isForAllClass = it == 0
-                            if (isForAllClass) selectedRecipientUserIds = emptyList()
-                        },
-                        modifier = Modifier.fillMaxWidth().ailaSheetReveal(6)
-                    )
-                    if (!isForAllClass) {
-                        Spacer(modifier = Modifier.height(AppTheme.Space12))
-                        Text(
-                            text = "Seleziona fino a 5 persone",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AppTheme.TextFaint
-                        )
-                        Spacer(modifier = Modifier.height(AppTheme.Space8))
-                        when {
-                            isLoadingRecipients -> Text(
-                                text = "Carico l'elenco della classe...",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = AppTheme.TextMuted
-                            )
-                            recipientsError != null -> Text(
-                                text = recipientsError ?: "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = AppTheme.TintRedInk
-                            )
-                            recipientCandidates.isEmpty() -> Text(
-                                text = "Nessun compagno registrato ancora. Compariranno qui appena si iscrivono.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = AppTheme.TextMuted
-                            )
-                            else -> FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(AppTheme.Space8),
-                                verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)
-                            ) {
-                                recipientCandidates.forEach { candidate ->
-                                    val isSelected = candidate.id in selectedRecipientUserIds
-                                    val atLimit = !isSelected && selectedRecipientUserIds.size >= 5
-                                    circolareplus.design.AnimatedFilterChip(
-                                        label = "${candidate.firstName} ${candidate.lastName}".trim(),
-                                        isSelected = isSelected,
-                                        onClick = {
-                                            selectedRecipientUserIds = when {
-                                                isSelected -> selectedRecipientUserIds - candidate.id
-                                                atLimit -> selectedRecipientUserIds
-                                                else -> selectedRecipientUserIds + candidate.id
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(AppTheme.Space24))
-                }
+                EventCreationStep.MANUAL -> AddEventManualStep(
+                    classLabel = classLabel,
+                    title = title,
+                    onTitleChange = { title = it },
+                    subject = subject,
+                    onSubjectChange = { subject = it },
+                    notes = notes,
+                    onNotesChange = { notes = it },
+                    selectedDateMillis = selectedDateMillis,
+                    dateLabel = dateLabel,
+                    isPastDate = isPastDate,
+                    onPickDate = { showDatePicker = true },
+                    selectedEndDateMillis = selectedEndDateMillis,
+                    endDateLabel = endDateLabel,
+                    onPickEndDate = { showEndDatePicker = true },
+                    onClearEndDate = { selectedEndDateMillis = null },
+                    repeatFrequency = repeatFrequency,
+                    onRepeatFrequencyChange = { repeatFrequency = it },
+                    showMultiDayOptions = showMultiDayOptions,
+                    onShowMultiDayOptionsChange = { showMultiDayOptions = it },
+                    customWeekdays = customWeekdays,
+                    onCustomWeekdaysChange = { customWeekdays = it },
+                    customTimes = customTimes,
+                    onCustomTimesChange = { customTimes = it },
+                    expandedHourPicker = expandedHourPicker,
+                    onExpandedHourPickerChange = { expandedHourPicker = it },
+                    fromHour = fromHour,
+                    onFromHourChange = { fromHour = it },
+                    toHour = toHour,
+                    onToHourChange = { toHour = it },
+                    timetableSelection = timetableSelection,
+                    onTimetableSelectionChange = { timetableSelection = it },
+                    maxHours = maxHours,
+                    aiClockTime = aiClockTime,
+                    onAiClockTimeChange = { aiClockTime = it },
+                    category = category,
+                    onCategoryChange = { category = it },
+                    aiFilled = aiFilled,
+                    eventRangeDays = eventRangeDays,
+                    eventOccurrenceCount = eventOccurrenceCount,
+                    isForAllClass = isForAllClass,
+                    onIsForAllClassChange = { isForAllClass = it },
+                    selectedRecipientUserIds = selectedRecipientUserIds,
+                    onSelectedRecipientUserIdsChange = { selectedRecipientUserIds = it },
+                    recipientCandidates = recipientCandidates,
+                    isLoadingRecipients = isLoadingRecipients,
+                    recipientsError = recipientsError
+                )
             }
             }
             }
@@ -7539,6 +7354,488 @@ internal fun AddCalendarEventDialog(
                 sheetContent()
             }
         }
+    }
+}
+
+@Composable
+private fun ColumnScope.AddEventMenuStep(
+    onSelectAssistant: () -> Unit,
+    onSelectManual: () -> Unit
+) {
+    Text(
+        text = "Come vuoi crearlo?",
+        style = MaterialTheme.typography.bodyMedium,
+        color = AppTheme.TextMuted,
+        modifier = Modifier.ailaSheetReveal(0).padding(bottom = AppTheme.Space16)
+    )
+    // Le due card alla stessa altezza: quella con la descrizione piu' lunga decide, l'altra
+    // si allunga (prima la seconda restava piu' bassa).
+    Row(
+        modifier = Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Max),
+        horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12)
+    ) {
+        EventCreationOptionCard(
+            title = "AILA Assistant",
+            subtitle = "Descrivi l’evento e controlla i campi compilati",
+            highlighted = true,
+            icon = { color ->
+                circolareplus.design.AilaAssistantMark(
+                    size = 20.dp,
+                    brush = androidx.compose.ui.graphics.SolidColor(color)
+                )
+            },
+            modifier = Modifier.weight(1f).fillMaxHeight().ailaSheetReveal(1),
+            onClick = onSelectAssistant
+        )
+        EventCreationOptionCard(
+            title = "Crea manualmente",
+            subtitle = "Inserisci i dettagli da solo",
+            highlighted = false,
+            icon = { color -> AppIcons.Pencil(modifier = Modifier.size(20.dp), color = color) },
+            modifier = Modifier.weight(1f).fillMaxHeight().ailaSheetReveal(2),
+            onClick = onSelectManual
+        )
+    }
+}
+
+@Composable
+private fun ColumnScope.AddEventAssistantStep(
+    aiPrompt: String,
+    onAiPromptChange: (String) -> Unit,
+    isGeneratingEvent: Boolean,
+    aiGenerationError: String?,
+    onGenerate: () -> Unit
+) {
+    Text(
+        text = "Descrivi l’evento. Compilerò i dettagli: potrai modificarli prima di aggiungerlo al calendario.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = AppTheme.TextMuted,
+        modifier = Modifier.ailaSheetReveal(0).padding(bottom = AppTheme.Space12)
+    )
+    OutlinedTextField(
+        value = aiPrompt,
+        onValueChange = onAiPromptChange,
+        enabled = !isGeneratingEvent,
+        placeholder = { Text("Es. Inserisci la verifica di matematica di venerdì alle 10") },
+        minLines = 3,
+        colors = circolareplus.design.ailaFieldColors(),
+        shape = RoundedCornerShape(AppTheme.SmallElementRadius),
+        modifier = Modifier.fillMaxWidth().ailaSheetReveal(1)
+    )
+    Spacer(modifier = Modifier.height(AppTheme.Space16))
+    Text(
+        text = "Esempi rapidi",
+        style = MaterialTheme.typography.labelMedium,
+        color = AppTheme.TextMuted,
+        modifier = Modifier.ailaSheetReveal(2).padding(bottom = AppTheme.Space8)
+    )
+    Column(
+        modifier = Modifier.ailaSheetReveal(3),
+        verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)
+    ) {
+        AI_PROMPT_EXAMPLES.forEach { example ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(AppTheme.SmallElementRadius))
+                    .background(AppTheme.TintSlate)
+                    .clickable { onAiPromptChange(example) }
+                    .padding(horizontal = AppTheme.Space12, vertical = AppTheme.Space12),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AppIcons.Sparkle(modifier = Modifier.size(13.dp), color = AppTheme.TintVioletInk)
+                Spacer(modifier = Modifier.width(AppTheme.Space8))
+                Text(text = "\"$example\"", style = MaterialTheme.typography.bodyMedium, color = AppTheme.TextDark)
+            }
+        }
+    }
+    Spacer(modifier = Modifier.height(AppTheme.Space20))
+    circolareplus.design.AilaPrimaryButton(
+        text = "Compila i dettagli",
+        onClick = onGenerate,
+        enabled = aiPrompt.isNotBlank() && !isGeneratingEvent,
+        fillMaxWidth = true,
+        icon = { color -> AppIcons.Sparkle(modifier = Modifier.size(14.dp), color = color) }
+    )
+    aiGenerationError?.let {
+        Text(it, color = AppTheme.TintRedInk, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = AppTheme.Space12))
+    }
+    if (isGeneratingEvent) {
+        Spacer(modifier = Modifier.height(AppTheme.Space12))
+        // Lo stesso segno dell'attesa nella chat dell'Assistant: l'onda del marchio
+        // che si muove dice "sta lavorando" anche quando l'AI locale ci mette un minuto.
+        circolareplus.design.AilaAssistantWave(
+            active = true,
+            size = 22.dp,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+        Spacer(modifier = Modifier.height(AppTheme.Space8))
+        AssistantElapsedLabel()
+    }
+}
+
+/** Isola il timer di attesa (1 Hz) così il tick ricompone solo questo testo. */
+@Composable
+private fun AssistantElapsedLabel() {
+    // Solo per il messaggio "sto ancora elaborando" sotto al pulsante: sull'AI locale una
+    // generazione può durare fino a 90 secondi (vedi GENERATION_TIMEOUT_MILLIS in
+    // LocalAiClassifier), e senza un segnale che si muove il pulsante "Generando..." fermo per
+    // decine di secondi sembra bloccato, non lento.
+    var generatingElapsedSeconds by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(1000)
+            generatingElapsedSeconds++
+        }
+    }
+    Text(
+        text = if (generatingElapsedSeconds < 5) {
+            "Sto leggendo la richiesta..."
+        } else {
+            "Con l'AI locale può richiedere fino a un minuto ($generatingElapsedSeconds s) — resta in attesa, sta ancora lavorando."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = AppTheme.TextMuted,
+        modifier = Modifier.fillMaxWidth(),
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ColumnScope.AddEventManualStep(
+    classLabel: String?,
+    title: String,
+    onTitleChange: (String) -> Unit,
+    subject: String,
+    onSubjectChange: (String) -> Unit,
+    notes: String,
+    onNotesChange: (String) -> Unit,
+    selectedDateMillis: Long?,
+    dateLabel: String,
+    isPastDate: Boolean,
+    onPickDate: () -> Unit,
+    selectedEndDateMillis: Long?,
+    endDateLabel: String,
+    onPickEndDate: () -> Unit,
+    onClearEndDate: () -> Unit,
+    repeatFrequency: String,
+    onRepeatFrequencyChange: (String) -> Unit,
+    showMultiDayOptions: Boolean,
+    onShowMultiDayOptionsChange: (Boolean) -> Unit,
+    customWeekdays: Set<Int>,
+    onCustomWeekdaysChange: (Set<Int>) -> Unit,
+    customTimes: Map<Int, Int?>,
+    onCustomTimesChange: (Map<Int, Int?>) -> Unit,
+    expandedHourPicker: String?,
+    onExpandedHourPickerChange: (String?) -> Unit,
+    fromHour: Int?,
+    onFromHourChange: (Int?) -> Unit,
+    toHour: Int?,
+    onToHourChange: (Int?) -> Unit,
+    timetableSelection: Pair<Long?, circolareplus.data.TimetableLesson>?,
+    onTimetableSelectionChange: (Pair<Long?, circolareplus.data.TimetableLesson>?) -> Unit,
+    maxHours: Int,
+    aiClockTime: String,
+    onAiClockTimeChange: (String) -> Unit,
+    category: CalendarEventCategory,
+    onCategoryChange: (CalendarEventCategory) -> Unit,
+    aiFilled: Boolean,
+    eventRangeDays: Int,
+    eventOccurrenceCount: Int,
+    isForAllClass: Boolean,
+    onIsForAllClassChange: (Boolean) -> Unit,
+    selectedRecipientUserIds: List<String>,
+    onSelectedRecipientUserIdsChange: (List<String>) -> Unit,
+    recipientCandidates: List<User>,
+    isLoadingRecipients: Boolean,
+    recipientsError: String?
+) {
+    val lessonsForDate = remember(classLabel, selectedDateMillis) {
+        selectedDateMillis?.let { millis ->
+            circolareplus.data.SchoolTimetable.lessons(classLabel, epochMillisToIsoDate(millis))
+        }.orEmpty()
+    }
+    val categoryLabels = remember { EVENT_CATEGORY_ORDER.map { eventCategoryLabel(it) } }
+    val durationOptions = remember {
+        listOf(
+            "NONE" to "Un solo giorno", "RANGE" to "Più giorni consecutivi",
+            "DAILY" to "Ogni giorno", "WEEKLY" to "Ogni settimana", "CUSTOM" to "Personalizzata"
+        )
+    }
+    val durationOptionLabels = remember(durationOptions) { durationOptions.map { it.second } }
+    val sortedCustomWeekdays = remember(customWeekdays) { customWeekdays.sorted() }
+
+    if (aiFilled) {
+        circolareplus.design.AilaAssistantBadge(
+            text = "Generato da AILA Assistant",
+            modifier = Modifier.ailaSheetReveal(0).padding(bottom = AppTheme.Space12)
+        )
+    }
+    EventFormTextField(
+        value = title, onValueChange = onTitleChange,
+        label = "Titolo", placeholder = "Es. Verifica di inglese",
+        modifier = Modifier.fillMaxWidth().ailaSheetReveal(1)
+    )
+    Spacer(modifier = Modifier.height(AppTheme.Space16))
+    EventFormValueRow(
+        label = "Data",
+        value = remember(dateLabel) { dateLabel.replaceFirstChar { it.uppercase() } },
+        onClick = onPickDate,
+        icon = { AppIcons.Calendar(Modifier.size(20.dp), color = AppTheme.PrimaryBlue) },
+        modifier = Modifier.ailaSheetReveal(2)
+    )
+    Spacer(modifier = Modifier.height(AppTheme.Space16))
+    EventSubjectAutocomplete(
+        value = subject,
+        onValueChange = onSubjectChange,
+        lessons = lessonsForDate,
+        selectedLesson = timetableSelection?.second?.takeIf { lesson ->
+            timetableSelection.first == selectedDateMillis &&
+                subject.equals(lesson.subject, ignoreCase = true) &&
+                fromHour == lesson.fromHour && toHour == lesson.toHour
+        },
+        hasDate = selectedDateMillis != null,
+        onSelect = { lesson ->
+            onSubjectChange(lesson.subject.lowercase().replaceFirstChar { it.uppercase() })
+            if (repeatFrequency != "CUSTOM") {
+                onTimetableSelectionChange(selectedDateMillis to lesson)
+                onFromHourChange(lesson.fromHour)
+                onToHourChange(lesson.toHour)
+                onAiClockTimeChange("")
+            }
+        },
+        fillHours = repeatFrequency != "CUSTOM",
+        modifier = Modifier.fillMaxWidth().ailaSheetReveal(3)
+    )
+    Spacer(modifier = Modifier.height(AppTheme.Space16))
+    // Ore della classe, modificabili anche dopo il completamento dalla materia.
+    if (repeatFrequency != "CUSTOM") {
+        if (aiClockTime.isNotBlank() && fromHour == null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Orario: $aiClockTime", Modifier.weight(1f), color = AppTheme.TextDark)
+                circolareplus.design.AilaTextButton(onClick = { onAiClockTimeChange("") }) { Text("Rimuovi orario") }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().ailaSheetReveal(3),
+            horizontalArrangement = Arrangement.spacedBy(AppTheme.Space12)
+        ) {
+            HourDropdown(
+                label = "Da",
+                value = fromHour,
+                maxHour = maxHours,
+                expanded = expandedHourPicker == "FROM",
+                onToggle = { onExpandedHourPickerChange(if (expandedHourPicker == "FROM") null else "FROM") },
+                onSelect = {
+                    onFromHourChange(it)
+                    if (toHour != null && toHour < it) onToHourChange(it)
+                    onExpandedHourPickerChange(null)
+                },
+                modifier = Modifier.weight(1f)
+            )
+            HourDropdown(
+                label = "A",
+                value = toHour,
+                minHour = fromHour ?: 1,
+                maxHour = maxHours,
+                expanded = expandedHourPicker == "TO",
+                onToggle = { onExpandedHourPickerChange(if (expandedHourPicker == "TO") null else "TO") },
+                onSelect = { onToHourChange(it); onExpandedHourPickerChange(null) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+    if (isPastDate) {
+        Text(
+            text = "Questa data è già passata: scegli oggi o un giorno futuro.",
+            style = MaterialTheme.typography.bodySmall,
+            color = AppTheme.TintRedInk,
+            modifier = Modifier.padding(top = AppTheme.Space8)
+        )
+    }
+    Spacer(modifier = Modifier.height(AppTheme.Space16))
+    EventFormDropdown(
+        label = "Tipo di evento",
+        options = categoryLabels,
+        selectedIndex = EVENT_CATEGORY_ORDER.indexOf(category),
+        onSelect = { onCategoryChange(EVENT_CATEGORY_ORDER[it]) },
+        modifier = Modifier.fillMaxWidth().ailaSheetReveal(4)
+    )
+    Spacer(modifier = Modifier.height(AppTheme.Space16))
+    val durationMode = if (repeatFrequency == "NONE" &&
+        (showMultiDayOptions || selectedEndDateMillis != null)) "RANGE" else repeatFrequency
+    EventFormDropdown(
+        label = "Durata e ripetizione",
+        options = durationOptionLabels,
+        selectedIndex = durationOptions.indexOfFirst { it.first == durationMode },
+        onSelect = {
+            val mode = durationOptions[it].first
+            onShowMultiDayOptionsChange(mode == "RANGE")
+            onRepeatFrequencyChange(if (mode == "RANGE") "NONE" else mode)
+            if (mode == "NONE") onClearEndDate()
+            onExpandedHourPickerChange(null)
+        },
+        modifier = Modifier.fillMaxWidth().ailaSheetReveal(4)
+    )
+    if (repeatFrequency == "CUSTOM") {
+        Spacer(modifier = Modifier.height(AppTheme.Space12))
+        Text("Giorni e orari", style = MaterialTheme.typography.labelMedium, color = AppTheme.TextMuted)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(top = AppTheme.Space8),
+            horizontalArrangement = Arrangement.spacedBy(AppTheme.Space8),
+            verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)
+        ) {
+            circolareplus.util.ITALIAN_WEEKDAYS.forEachIndexed { index, day ->
+                circolareplus.design.AnimatedFilterChip(
+                    label = day.take(3).replaceFirstChar { it.uppercase() },
+                    isSelected = index in customWeekdays,
+                    onClick = {
+                        onCustomWeekdaysChange(if (index in customWeekdays) customWeekdays - index else customWeekdays + index)
+                        if (index !in customWeekdays) onCustomTimesChange(customTimes + (index to null))
+                    }
+                )
+            }
+        }
+        sortedCustomWeekdays.forEach { weekday ->
+            Row(modifier = Modifier.fillMaxWidth().padding(top = AppTheme.Space8), verticalAlignment = Alignment.CenterVertically) {
+                Text(circolareplus.util.ITALIAN_WEEKDAYS[weekday].replaceFirstChar { it.uppercase() }, modifier = Modifier.weight(1f), color = AppTheme.TextDark)
+                HourDropdown(
+                    label = "Ora",
+                    modifier = Modifier.weight(1f),
+                    value = customTimes[weekday],
+                    maxHour = maxHours,
+                    expanded = expandedHourPicker == "CUSTOM_$weekday",
+                    onToggle = { onExpandedHourPickerChange(if (expandedHourPicker == "CUSTOM_$weekday") null else "CUSTOM_$weekday") },
+                    onSelect = { onCustomTimesChange(customTimes + (weekday to it)); onExpandedHourPickerChange(null) }
+                )
+            }
+        }
+    }
+    if (repeatFrequency != "NONE" || showMultiDayOptions || selectedEndDateMillis != null) {
+        Spacer(modifier = Modifier.height(AppTheme.Space12))
+        EventFormValueRow(
+            label = if (repeatFrequency == "NONE") "Giorni consecutivi fino al" else "Ripeti fino al",
+            value = endDateLabel,
+            enabled = selectedDateMillis != null,
+            onClick = onPickEndDate,
+            icon = { AppIcons.Calendar(Modifier.size(20.dp), color = AppTheme.PrimaryBlue) }
+        )
+        Text(
+            text = when {
+                selectedDateMillis == null -> "Scegli la data dell'evento prima di impostare la fine."
+                repeatFrequency == "NONE" && selectedEndDateMillis == null -> "Scegli una data finale per estendere l’evento."
+                repeatFrequency == "NONE" -> "$eventRangeDays giorni consecutivi · massimo un anno."
+                selectedEndDateMillis == null -> "Scegli quando terminare: massimo un anno dalla prima data."
+                else -> "$eventOccurrenceCount ${if (eventOccurrenceCount == 1) "occorrenza" else "occorrenze"} · massimo un anno."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = AppTheme.TextMuted,
+            modifier = Modifier.padding(start = AppTheme.Space12, top = AppTheme.Space8)
+        )
+    }
+    Spacer(modifier = Modifier.height(AppTheme.Space16))
+    EventFormTextField(
+        value = notes, onValueChange = onNotesChange,
+        label = "Note (facoltative)", placeholder = "Aggiungi una nota",
+        singleLine = false,
+        modifier = Modifier.fillMaxWidth().ailaSheetReveal(5)
+    )
+    Spacer(modifier = Modifier.height(AppTheme.Space16))
+    val recipientOptions = remember { listOf("Tutta la classe", "Persone specifiche") }
+    EventFormDropdown(
+        label = "Destinatari",
+        options = recipientOptions,
+        selectedIndex = if (isForAllClass) 0 else 1,
+        onSelect = {
+            val allClass = it == 0
+            onIsForAllClassChange(allClass)
+            if (allClass) onSelectedRecipientUserIdsChange(emptyList())
+        },
+        modifier = Modifier.fillMaxWidth().ailaSheetReveal(6)
+    )
+    if (!isForAllClass) {
+        Spacer(modifier = Modifier.height(AppTheme.Space12))
+        Text(
+            text = "Seleziona fino a 5 persone",
+            style = MaterialTheme.typography.bodySmall,
+            color = AppTheme.TextFaint
+        )
+        Spacer(modifier = Modifier.height(AppTheme.Space8))
+        when {
+            isLoadingRecipients -> Text(
+                text = "Carico l'elenco della classe...",
+                style = MaterialTheme.typography.bodySmall,
+                color = AppTheme.TextMuted
+            )
+            recipientsError != null -> Text(
+                text = recipientsError,
+                style = MaterialTheme.typography.bodySmall,
+                color = AppTheme.TintRedInk
+            )
+            recipientCandidates.isEmpty() -> Text(
+                text = "Nessun compagno registrato ancora. Compariranno qui appena si iscrivono.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AppTheme.TextMuted
+            )
+            else -> FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(AppTheme.Space8),
+                verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)
+            ) {
+                recipientCandidates.forEach { candidate ->
+                    val isSelected = candidate.id in selectedRecipientUserIds
+                    val atLimit = !isSelected && selectedRecipientUserIds.size >= 5
+                    LightweightRecipientChip(
+                        label = "${candidate.firstName} ${candidate.lastName}".trim(),
+                        isSelected = isSelected,
+                        onClick = {
+                            onSelectedRecipientUserIdsChange(
+                                when {
+                                    isSelected -> selectedRecipientUserIds - candidate.id
+                                    atLimit -> selectedRecipientUserIds
+                                    else -> selectedRecipientUserIds + candidate.id
+                                }
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
+    Spacer(modifier = Modifier.height(AppTheme.Space24))
+}
+
+/** Pillola leggera senza animazioni per evitare decine di AnimatedFilterChip nel FlowRow destinatari. */
+@Composable
+private fun LightweightRecipientChip(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val bgColor = if (isSelected) AppTheme.PrimaryBlue else AppTheme.SurfaceWhite
+    val borderColor = if (isSelected) AppTheme.PrimaryBlue else AppTheme.FieldOutline
+    val textColor = if (isSelected) {
+        if (AppTheme.isNothing) AppTheme.OnSelection else Color.White
+    } else AppTheme.TextMuted
+    val shape = RoundedCornerShape(AppTheme.SmallElementRadius)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(bgColor)
+            .border(1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .heightIn(min = 36.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            color = textColor,
+            maxLines = 1
+        )
     }
 }
 
@@ -8858,30 +9155,101 @@ private fun FloatingTabBar(
             .padding(horizontal = AppTheme.Space16, vertical = AppTheme.Space12),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier
-                // Su tablet e iPad la pillola non si allunga per tutto lo schermo.
-                .widthIn(max = 520.dp)
-                .fillMaxWidth()
-                .height(64.dp)
-                .tabBarSurface(shape, hazeState)
-                .padding(AppTheme.Space8),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (AppTheme.isGlass) {
-                GlassTabBarContent(selectedTab = selectedTab, unreadTabs = unreadTabs, onSelect = onSelect, dragPosition = dragPosition.value)
-            } else {
-                val drag = dragPosition.value
-                MainTab.entries.forEachIndexed { index, tab ->
-                    FloatingTabItem(
-                        tab = tab,
-                        hasUnread = tab in unreadTabs,
-                        selected = tab == selectedTab,
-                        // Trascinando: quanto questa voce e' "attiva" dipende da quanto la sua
-                        // pagina e' vicina (1 = sua pagina piena, 0 = a una pagina o piu').
-                        dragProgress = drag?.let { (1f - kotlin.math.abs(it - index)).coerceIn(0f, 1f) },
-                        onClick = { onSelect(tab) }
+        if (AppTheme.isGlass) {
+            Row(
+                modifier = Modifier
+                    // Su tablet e iPad la pillola non si allunga per tutto lo schermo.
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .tabBarSurface(shape, hazeState)
+                    .padding(AppTheme.Space8),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassTabBarContent(
+                    selectedTab = selectedTab,
+                    unreadTabs = unreadTabs,
+                    onSelect = onSelect,
+                    dragPosition = dragPosition
+                )
+            }
+        } else {
+            val tabs = MainTab.entries
+            val lite = AppTheme.liteEffects
+            val settles = remember {
+                tabs.map { tab -> androidx.compose.animation.core.Animatable(if (tab == selectedTab) 1f else 0f) }
+            }
+            val progressReaders = remember(dragPosition) {
+                tabs.indices.map { index ->
+                    val settle = settles[index]
+                    val reader: () -> Float = {
+                        dragPosition.value?.let { (1f - kotlin.math.abs(it - index)).coerceIn(0f, 1f) }
+                            ?: settle.value
+                    }
+                    reader
+                }
+            }
+            val isDragging by remember(dragPosition) { derivedStateOf { dragPosition.value != null } }
+            val latestSelectedTab by rememberUpdatedState(selectedTab)
+            androidx.compose.ui.layout.Layout(
+                modifier = Modifier
+                    // Su tablet e iPad la pillola non si allunga per tutto lo schermo.
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .tabBarSurface(shape, hazeState)
+                    .padding(AppTheme.Space8),
+                content = {
+                    tabs.forEachIndexed { index, tab ->
+                        FloatingTabItem(
+                            tab = tab,
+                            hasUnread = tab in unreadTabs,
+                            selected = tab == selectedTab,
+                            isDragging = isDragging,
+                            settle = settles[index],
+                            dragPosition = dragPosition,
+                            tabIndex = index,
+                            readProgress = progressReaders[index],
+                            onClick = { onSelect(tab) }
+                        )
+                    }
+                }
+            ) { measurables, constraints ->
+                val count = measurables.size
+                val totalWidth = constraints.maxWidth
+                val totalHeight = constraints.maxHeight
+                val selectedNow = latestSelectedTab
+                val weights = FloatArray(count) { i ->
+                    if (lite) {
+                        if (tabs[i] == selectedNow) 2.8f else 1f
+                    } else {
+                        1f + 1.8f * progressReaders[i]().coerceAtLeast(0f)
+                    }
+                }
+                var weightSum = 0f
+                for (w in weights) weightSum += w
+                val placeables = arrayOfNulls<androidx.compose.ui.layout.Placeable>(count)
+                var used = 0
+                for (i in 0 until count) {
+                    val w = if (i == count - 1) {
+                        (totalWidth - used).coerceAtLeast(0)
+                    } else {
+                        ((totalWidth * weights[i]) / weightSum + 0.5f).toInt().coerceIn(0, (totalWidth - used).coerceAtLeast(0))
+                    }
+                    used += w
+                    placeables[i] = measurables[i].measure(
+                        androidx.compose.ui.unit.Constraints.fixed(w, totalHeight)
                     )
+                }
+                layout(totalWidth, totalHeight) {
+                    var x = 0
+                    val isRtl = layoutDirection == LayoutDirection.Rtl
+                    for (i in 0 until count) {
+                        val p = placeables[i] ?: continue
+                        val posX = if (isRtl) totalWidth - x - p.width else x
+                        p.place(posX, 0)
+                        x += p.width
+                    }
                 }
             }
         }
@@ -9109,7 +9477,7 @@ private fun FloatingTabRail(
 
 @Composable
 private fun FloatingRailItem(tab: MainTab, selected: Boolean, hasUnread: Boolean, onClick: () -> Unit) {
-    val progress by androidx.compose.animation.core.animateFloatAsState(
+    val progressState = if (AppTheme.liteEffects) null else androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
         // Molla viva da selezione, senza rimbalzo con "Riduci movimento".
         animationSpec = circolareplus.design.ailaBouncySpring(),
@@ -9117,11 +9485,8 @@ private fun FloatingRailItem(tab: MainTab, selected: Boolean, hasUnread: Boolean
     )
     // Stessi colori delle voci della barra in basso (vedi FloatingTabItem).
     val activeInk = if (AppTheme.isGlass) AppTheme.PrimaryBlue else AppTheme.OnSelection
-    val ink = androidx.compose.ui.graphics.lerp(
-        if (AppTheme.isGlass) AppTheme.TextDark.copy(alpha = 0.75f) else AppTheme.TextMuted,
-        activeInk,
-        progress.coerceIn(0f, 1f)
-    )
+    val inactiveInk = if (AppTheme.isGlass) AppTheme.TextDark.copy(alpha = 0.75f) else AppTheme.TextMuted
+    val ink = if (selected) activeInk else inactiveInk
     // Fondo della voce attiva: i token di selezione del tema, uguali nella barra in basso e in
     // quella laterale (prima la stessa logica era copiata a mano nelle due voci).
     val tint = if (AppTheme.isGlass) AppTheme.GlassSelectionTint else AppTheme.SelectionContainer
@@ -9148,7 +9513,10 @@ private fun FloatingRailItem(tab: MainTab, selected: Boolean, hasUnread: Boolean
             modifier = Modifier
                 .size(width = 56.dp, height = 32.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .drawBehind { drawRect(tint, alpha = progress.coerceIn(0f, 1f)) },
+                .drawBehind {
+                    val a = progressState?.value?.coerceIn(0f, 1f) ?: if (selected) 1f else 0f
+                    if (a > 0f) drawRect(tint, alpha = a)
+                },
             contentAlignment = Alignment.Center
         ) {
             val iconModifier = Modifier.size(22.dp).ailaSelectionPop(selected)
@@ -9216,54 +9584,67 @@ private fun CircularDetailPane(
 }
 
 @Composable
-private fun RowScope.FloatingTabItem(
+private fun FloatingTabItem(
     tab: MainTab,
     hasUnread: Boolean,
     selected: Boolean,
-    dragProgress: Float?,
+    isDragging: Boolean,
+    settle: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    dragPosition: androidx.compose.runtime.State<Float?>,
+    tabIndex: Int,
+    readProgress: () -> Float,
     onClick: () -> Unit
 ) {
     // Un solo valore guida larghezza, fondo, colore e nome della voce: 0 spenta, 1 attiva. Al
     // tocco va con la molla elastica (supera appena 1 e ci torna: il piccolo "rimbalzo" della
-    // pillola); trascinando le pagine segue il dito ([dragProgress]) e al rilascio la molla
+    // pillola); trascinando le pagine segue il dito ([dragPosition]) e al rilascio la molla
     // riparte esattamente da dove il dito l'aveva lasciata, senza salti.
-    val settle = remember { androidx.compose.animation.core.Animatable(if (selected) 1f else 0f) }
-    val lastDrag = remember { floatArrayOf(-1f) }
-    if (dragProgress != null) lastDrag[0] = dragProgress
-    val following = dragProgress != null
-    LaunchedEffect(selected, following) {
-        if (following) return@LaunchedEffect
-        if (lastDrag[0] >= 0f) {
-            settle.snapTo(lastDrag[0])
-            lastDrag[0] = -1f
+    val lastDragRef = remember { floatArrayOf(-1f) }
+    val latestSelected by rememberUpdatedState(selected)
+    val latestLite by rememberUpdatedState(AppTheme.liteEffects)
+    LaunchedEffect(dragPosition, tabIndex, settle) {
+        androidx.compose.runtime.snapshotFlow {
+            val d = dragPosition.value?.let { (1f - kotlin.math.abs(it - tabIndex)).coerceIn(0f, 1f) }
+            if (d != null) lastDragRef[0] = d
+            latestSelected to (d != null)
+        }.collectLatest { (isSelected, following) ->
+            if (following) return@collectLatest
+            if (lastDragRef[0] >= 0f) {
+                settle.snapTo(lastDragRef[0])
+                lastDragRef[0] = -1f
+            }
+            val target = if (isSelected) 1f else 0f
+            if (latestLite) {
+                if (settle.value != target) settle.snapTo(target)
+            } else {
+                // Material: molla un filo piu' lenta e meno elastica di quella generale (ailaBouncySpring
+                // invece di ailaSpatialSpring), perche' la pillola che rimbalzava attraversando la barra
+                // risultava troppo vivace.
+                settle.animateTo(
+                    target,
+                    if (AppTheme.isGlass) ailaSpatialSpring()
+                    else circolareplus.design.ailaBouncySpring()
+                )
+            }
         }
-        // Material: molla un filo piu' lenta e meno elastica di quella generale (ailaBouncySpring
-        // invece di ailaSpatialSpring), perche' la pillola che rimbalzava attraversando la barra
-        // risultava troppo vivace.
-        settle.animateTo(
-            if (selected) 1f else 0f,
-            if (AppTheme.isGlass) ailaSpatialSpring()
-            else circolareplus.design.ailaBouncySpring()
-        )
     }
-    val progress = dragProgress ?: if (lastDrag[0] >= 0f) lastDrag[0] else settle.value
+    val lite = AppTheme.liteEffects
     // Glass: la voce attiva e' una capsula di vetro grigio con icona e nome in blu, come la tab
     // bar di iOS 26. Expressive: l'indicatore "secondary container" di Material, pieno.
     val activeInk = if (AppTheme.isGlass) AppTheme.PrimaryBlue else AppTheme.OnSelection
-    val iconColor = androidx.compose.ui.graphics.lerp(
-        if (AppTheme.isGlass) AppTheme.TextFaint else AppTheme.TextMuted,
-        activeInk,
-        progress.coerceIn(0f, 1f)
-    )
+    val inactiveInk = if (AppTheme.isGlass) AppTheme.TextFaint else AppTheme.TextMuted
+    val iconColor = if (selected) activeInk else inactiveInk
     // Fondo della voce attiva: i token di selezione del tema, uguali nella barra in basso e in
     // quella laterale (prima la stessa logica era copiata a mano nelle due voci).
     val tint = if (AppTheme.isGlass) AppTheme.GlassSelectionTint else AppTheme.SelectionContainer
     Row(
         modifier = Modifier
-            .weight(1f + 1.8f * progress.coerceAtLeast(0f))
-            .fillMaxHeight()
+            .fillMaxSize()
             .clip(RoundedCornerShape(24.dp))
-            .drawBehind { drawRect(tint, alpha = progress.coerceIn(0f, 1f)) }
+            .drawBehind {
+                val a = if (lite) (if (selected) 1f else 0f) else readProgress().coerceIn(0f, 1f)
+                if (a > 0f) drawRect(tint, alpha = a)
+            }
             .clickable(
                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                 indication = null,
@@ -9281,7 +9662,7 @@ private fun RowScope.FloatingTabItem(
     ) {
         // L'icona toccata fa un piccolo "pop" elastico quando diventa attiva (trascinando no:
         // passando a meta' avanti e indietro rimbalzerebbe a ogni passaggio).
-        val iconModifier = Modifier.size(22.dp).ailaSelectionPop(selected && !following)
+        val iconModifier = Modifier.size(22.dp).ailaSelectionPop(selected && !isDragging)
         UnreadTabIcon(hasUnread) {
             when (tab) {
                 MainTab.HOME -> AppIcons.Home(modifier = iconModifier, color = iconColor)
@@ -9293,18 +9674,37 @@ private fun RowScope.FloatingTabItem(
         }
         // Il nome si apre e si chiude con lo stesso valore della pillola (larghezza e dissolvenza),
         // invece di un'animazione sua che partiva solo quando la voce cambiava.
-        val labelT = progress.coerceIn(0f, 1f)
-        if (labelT > 0.001f) {
+        if (lite) {
+            if (selected) {
+                Spacer(modifier = Modifier.width(AppTheme.Space8))
+                Text(
+                    text = tab.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = activeInk,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+        } else {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .clipToBounds()
                     .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints.copy(minWidth = 0))
-                        val w = (placeable.width * labelT + 0.5f).toInt()
-                        layout(w, placeable.height) { placeable.placeRelative(0, 0) }
+                        val labelT = readProgress().coerceIn(0f, 1f)
+                        if (labelT <= 0.001f) {
+                            layout(0, 0) {}
+                        } else {
+                            val placeable = measurable.measure(constraints.copy(minWidth = 0))
+                            val w = (placeable.width * labelT + 0.5f).toInt()
+                            layout(w, placeable.height) { placeable.placeRelative(0, 0) }
+                        }
                     }
-                    .graphicsLayer { alpha = ((labelT - 0.35f) / 0.65f).coerceIn(0f, 1f) }
+                    .graphicsLayer {
+                        val labelT = readProgress().coerceIn(0f, 1f)
+                        alpha = ((labelT - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                    }
             ) {
                 Spacer(modifier = Modifier.width(AppTheme.Space8))
                 Text(
@@ -9328,50 +9728,71 @@ private fun RowScope.FloatingTabItem(
  * rimbalzi elastici di Material.
  */
 @Composable
-private fun RowScope.GlassTabBarContent(selectedTab: MainTab, unreadTabs: Set<MainTab>, onSelect: (MainTab) -> Unit, dragPosition: Float?) {
+private fun RowScope.GlassTabBarContent(
+    selectedTab: MainTab,
+    unreadTabs: Set<MainTab>,
+    onSelect: (MainTab) -> Unit,
+    dragPosition: androidx.compose.runtime.State<Float?>
+) {
     val tabs = MainTab.entries
     BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxHeight()) {
         val itemWidth = maxWidth / tabs.size
         val index = tabs.indexOf(selectedTab)
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val itemWidthPx = with(density) { itemWidth.toPx() }
         // Bordi della lente in "voci" (0 = inizio della prima). Al tocco si stirano con due molle
         // diverse; trascinando le pagine la lente segue il dito, compatta, e al rilascio le molle
         // ripartono da li'.
         val leftAnim = remember { androidx.compose.animation.core.Animatable(index.toFloat()) }
         val rightAnim = remember { androidx.compose.animation.core.Animatable(index + 1f) }
-        var lastDrag by remember { mutableStateOf<Float?>(null) }
-        SideEffect { if (dragPosition != null) lastDrag = dragPosition }
-        val following = dragPosition != null
-        LaunchedEffect(index, following) {
-            if (following) return@LaunchedEffect
-            lastDrag?.let { position ->
-                leftAnim.snapTo(position)
-                rightAnim.snapTo(position + 1f)
-                lastDrag = null
+        val lastDragRef = remember { arrayOfNulls<Float>(1) }
+        val latestIndex by rememberUpdatedState(index)
+        val latestLite by rememberUpdatedState(AppTheme.liteEffects)
+        val latestReduceMotion by rememberUpdatedState(AppTheme.reduceMotion)
+        LaunchedEffect(dragPosition) {
+            androidx.compose.runtime.snapshotFlow {
+                val d = dragPosition.value
+                if (d != null) lastDragRef[0] = d
+                latestIndex to (d != null)
+            }.collectLatest { (targetIndex, following) ->
+                if (following) return@collectLatest
+                lastDragRef[0]?.let { position ->
+                    leftAnim.snapTo(position)
+                    rightAnim.snapTo(position + 1f)
+                    lastDragRef[0] = null
+                }
+                if (latestLite) {
+                    leftAnim.snapTo(targetIndex.toFloat())
+                    rightAnim.snapTo(targetIndex + 1f)
+                    return@collectLatest
+                }
+                val movingRight = targetIndex + .5f >= (leftAnim.value + rightAnim.value) / 2f
+                // Le due molle diverse sono la "goccia" che si stira: nel vocabolario di AilaMotion non
+                // c'e' una coppia veloce/lenta, quindi restano tarate qui. Con "Riduci movimento" i
+                // due bordi usano la stessa molla (quella di navigazione, senza oscillare): la lente
+                // si sposta compatta, senza stirarsi.
+                val fast = if (latestReduceMotion) circolareplus.design.ailaNavigationSpring<Float>()
+                    else androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 700f)
+                val slow = if (latestReduceMotion) circolareplus.design.ailaNavigationSpring<Float>()
+                    else androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 260f)
+                coroutineScope {
+                    launch { leftAnim.animateTo(targetIndex.toFloat(), if (movingRight) slow else fast) }
+                    rightAnim.animateTo(targetIndex + 1f, if (movingRight) fast else slow)
+                }
             }
-            val movingRight = index + .5f >= (leftAnim.value + rightAnim.value) / 2f
-            // Le due molle diverse sono la "goccia" che si stira: nel vocabolario di AilaMotion non
-            // c'e' una coppia veloce/lenta, quindi restano tarate qui. Con "Riduci movimento" i
-            // due bordi usano la stessa molla (quella di navigazione, senza oscillare): la lente
-            // si sposta compatta, senza stirarsi.
-            val fast = if (AppTheme.reduceMotion) circolareplus.design.ailaNavigationSpring<Float>()
-                else androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 700f)
-            val slow = if (AppTheme.reduceMotion) circolareplus.design.ailaNavigationSpring<Float>()
-                else androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 260f)
-            launch { leftAnim.animateTo(index.toFloat(), if (movingRight) slow else fast) }
-            rightAnim.animateTo(index + 1f, if (movingRight) fast else slow)
         }
-        val pendingDrag = dragPosition ?: lastDrag
-        val lensLeft = pendingDrag ?: leftAnim.value
-        val lensRight = pendingDrag?.plus(1f) ?: rightAnim.value
-        val lensIndex = (lensLeft + lensRight - 1f) / 2f
-        val left = androidx.compose.runtime.rememberUpdatedState(itemWidth * lensLeft)
-        val right = androidx.compose.runtime.rememberUpdatedState(itemWidth * lensRight)
         // La lente: vetro un po' piu' chiaro della barra, col suo bordo speculare.
         Box(
             modifier = Modifier
-                .offset { androidx.compose.ui.unit.IntOffset(left.value.roundToPx(), 0) }
+                .offset {
+                    val lensLeft = dragPosition.value ?: leftAnim.value
+                    androidx.compose.ui.unit.IntOffset((itemWidthPx * lensLeft).roundToInt(), 0)
+                }
                 .layout { measurable, constraints ->
-                    val w = (right.value - left.value).roundToPx().coerceAtLeast(0)
+                    val drag = dragPosition.value
+                    val lensLeft = drag ?: leftAnim.value
+                    val lensRight = drag?.plus(1f) ?: rightAnim.value
+                    val w = (itemWidthPx * (lensRight - lensLeft)).roundToInt().coerceAtLeast(0)
                     val placeable = measurable.measure(
                         androidx.compose.ui.unit.Constraints.fixed(w, constraints.maxHeight)
                     )
@@ -9383,13 +9804,9 @@ private fun RowScope.GlassTabBarContent(selectedTab: MainTab, unreadTabs: Set<Ma
                 )
         )
         Row(modifier = Modifier.fillMaxSize()) {
-            tabs.forEachIndexed { tabIndex, tab ->
+            tabs.forEachIndexed { _, tab ->
                 val selected = tab == selectedTab
-                val ink = androidx.compose.ui.graphics.lerp(
-                    AppTheme.TextDark.copy(alpha = 0.75f),
-                    AppTheme.PrimaryBlue,
-                    (1f - kotlin.math.abs(lensIndex - tabIndex)).coerceIn(0f, 1f)
-                )
+                val ink = if (selected) AppTheme.PrimaryBlue else AppTheme.TextDark.copy(alpha = 0.75f)
                 Column(
                     modifier = Modifier
                         .weight(1f)

@@ -2,6 +2,7 @@ package circolareplus.ui.screens
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -13,9 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -23,6 +23,8 @@ import circolareplus.data.remote.dto.AilaBriefItemDto
 import circolareplus.data.remote.dto.AilaBriefKind
 import circolareplus.design.*
 import circolareplus.util.today
+
+private val NOTHING_BRIEF_CARD_SHAPE = RoundedCornerShape(24.dp)
 
 /** A monochrome editorial feed: a single surface, no nested Material cards. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -35,11 +37,18 @@ internal fun NothingBriefCard(
     conflicts: List<CalendarConflict>, onOpenConflict: (CalendarConflict) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val entries = items.distinctBy { it.id }
-    val visible = if(expanded) entries else entries.take(3)
+    val entries = remember(items) { items.distinctBy { it.id } }
+    val visible = remember(entries, expanded) { if (expanded) entries else entries.take(3) }
     val mono = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(AppTheme.SurfaceWhite)
-        .animateContentSize(tween(if(AppTheme.reduceMotion) 0 else 180)), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+    val animateSize = !AppTheme.liteEffects && !AppTheme.reduceMotion
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(NOTHING_BRIEF_CARD_SHAPE)
+            .background(AppTheme.SurfaceWhite)
+            .then(if (animateSize) Modifier.animateContentSize(tween(180)) else Modifier),
+        verticalArrangement = Arrangement.spacedBy(0.dp)
+    ) {
         Column(Modifier.fillMaxWidth().background(AppTheme.TextDark).padding(NothingSpacing.Edge), verticalArrangement = Arrangement.spacedBy(NothingSpacing.Item)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(8.dp).background(AppTheme.PrimaryBlue, CircleShape))
@@ -67,17 +76,22 @@ internal fun NothingBriefCard(
                     }
                 }
             }
+            val dark = AppTheme.isDarkMode
             visible.forEachIndexed { index, item ->
                 key(item.id) {
+                    val label = remember(item.kind, item.date, item.sourceId, item.isResult) { nothingBriefLabel(item) }
+                    val markerColor = remember(item.title, item.kind, subjectColorsEnabled, subjectColorOverrides, dark) {
+                        if (subjectColorsEnabled && item.kind == AilaBriefKind.EVENT) {
+                            val subject = SubjectColors.choiceForSubject(item.title, subjectColorOverrides)
+                            if (subject?.key == "black" && dark) SubjectColors.darkBlackInk else subject?.color
+                        } else null
+                    }
                     Column(Modifier.fillMaxWidth().padding(top = NothingSpacing.Item, bottom = NothingSpacing.Item), verticalArrangement = Arrangement.spacedBy(NothingSpacing.Inline)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(NothingSpacing.Inline)) {
                             Text((index+1).toString().padStart(2,'0'), color = AppTheme.TextDark, style = nothingDisplayStyle(22,30))
-                            Text(nothingBriefLabel(item), Modifier.weight(1f), color = AppTheme.TextMuted, style = mono)
+                            Text(label, Modifier.weight(1f), color = AppTheme.TextMuted, style = mono)
                             if(subjectColorsEnabled && item.kind == AilaBriefKind.EVENT) {
-                                val subject = SubjectColors.choiceForSubject(item.title, subjectColorOverrides)
-                                val marker = if (subject?.key == "black" && AppTheme.isDarkMode) SubjectColors.darkBlackInk
-                                    else subject?.color ?: AppTheme.TextMuted
-                                Box(Modifier.width(3.dp).height(20.dp).background(marker, CircleShape))
+                                Box(Modifier.width(3.dp).height(20.dp).background(markerColor ?: AppTheme.TextMuted, CircleShape))
                             }
                             AilaIconButton("Non ora: ${item.title}", { onDismiss(item) }) {
                                 AppIcons.Close(Modifier.size(16.dp), AppTheme.TextMuted)
@@ -108,8 +122,14 @@ internal fun NothingBriefCard(
                 Text(if(expanded) "Mostra meno" else "Tutte le ${entries.size} voci", color = AppTheme.TextDark)
             }
             if(entries.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(vertical = NothingSpacing.Content), verticalAlignment = Alignment.CenterVertically) {
-                repeat(9) { dot ->
-                    Box(Modifier.padding(end = 4.dp).size(3.dp).background(if(dot == 0) AppTheme.PrimaryBlue else AppTheme.TextFaint, CircleShape))
+                val primaryBlue = AppTheme.PrimaryBlue
+                val faint = AppTheme.TextFaint
+                Canvas(Modifier.width(63.dp).height(3.dp)) {
+                    val r = 1.5.dp.toPx()
+                    val step = 7.dp.toPx()
+                    for (dot in 0 until 9) {
+                        drawCircle(if (dot == 0) primaryBlue else faint, radius = r, center = Offset(r + dot * step, r))
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 Text("FINE / ${visible.size.toString().padStart(2,'0')}", color = AppTheme.TextMuted, style = mono)

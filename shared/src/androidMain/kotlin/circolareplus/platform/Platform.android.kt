@@ -6,6 +6,25 @@ actual fun isAndroid(): Boolean = true
 
 actual fun isWeb(): Boolean = false
 
+@Volatile
+private var cachedLowEnd: Boolean? = null
+
+actual fun isLowEndDevice(): Boolean {
+    cachedLowEnd?.let { return it }
+    val ctx = AndroidAppContext.getOrNull()
+    val isLowRam = try {
+        val am = ctx?.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        am?.isLowRamDevice == true
+    } catch (_: Exception) {
+        false
+    }
+    val result = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S ||
+        isLowRam ||
+        Runtime.getRuntime().availableProcessors() <= 4
+    if (ctx != null) cachedLowEnd = result
+    return result
+}
+
 // Da Android 12 lo schermo dichiara i suoi angoli arrotondati (RoundedCorner); prima no: 0.
 // Alla primissima composizione la finestra puo' non avere ancora gli inset: si rilegge dopo il
 // primo fotogramma.

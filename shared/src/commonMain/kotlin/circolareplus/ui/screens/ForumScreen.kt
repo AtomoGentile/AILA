@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -47,6 +48,12 @@ import circolareplus.data.remote.dto.*
 import circolareplus.design.*
 import circolareplus.platform.*
 import kotlinx.coroutines.*
+
+private val ForumMineBubbleShape = RoundedCornerShape(topStart = 18.dp, topEnd = 4.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+private val ForumOtherBubbleShape = RoundedCornerShape(topStart = 4.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+private val ForumQuoteShape = RoundedCornerShape(10.dp)
+private val ForumPillShape = RoundedCornerShape(999.dp)
+private val ForumWhiteSpaceRegex = Regex("\\s+")
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -85,7 +92,8 @@ fun ForumScreen(
     var snapshot by remember { mutableStateOf<ForumSnapshotDto?>(null) }
     var focusPostId by rememberSaveable { mutableStateOf<String?>(null) }
     var replyTo by remember { mutableStateOf<ForumPostDto?>(null) }
-    var body by rememberSaveable { mutableStateOf("") }
+    var pendingMentionInsert by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var mentionSeq by remember { mutableStateOf(0) }
     var anonymous by rememberSaveable { mutableStateOf(true) }
     var rulesAccepted by remember(currentUserId) { mutableStateOf(AppContainer.settings.hasAcceptedForumRules(currentUserId)) }
     var showRules by remember { mutableStateOf(false) }
@@ -102,7 +110,6 @@ fun ForumScreen(
     var mentionsDialog by remember { mutableStateOf(false) }
     var attachmentsMenu by remember { mutableStateOf(false) }
     var threadMenuOpen by remember { mutableStateOf(false) }
-    var identityMenuOpen by remember { mutableStateOf(false) }
     var pendingDirectVoiceSend by remember { mutableStateOf(false) }
     var confirmToggleResolved by remember { mutableStateOf(false) }
     var menuPost by remember { mutableStateOf<ForumPostDto?>(null) }
@@ -183,7 +190,7 @@ fun ForumScreen(
         snapshot = null
         focusPostId = null
         replyTo = null
-        body = ""
+        pendingMentionInsert = null
         pendingAttachments = emptyList()
         error = null
         try {
@@ -720,7 +727,7 @@ fun ForumScreen(
                         contentPadding = PaddingValues(bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(AppTheme.Space12)
                     ) {
-                        items(threads, key = { it.id }) { t ->
+                        items(threads, key = { it.id }, contentType = { "thread" }) { t ->
                             AilaCard(onClick = { if (onOpenThread != null) onOpenThread(t.id) else threadId = t.id }) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(
@@ -771,7 +778,7 @@ fun ForumScreen(
                             }
                         }
                         if (moreThreads) {
-                            item {
+                            item(key = "load_more_threads", contentType = "load_more") {
                                 AilaTextButton(
                                     onClick = {
                                         launchWork {
@@ -801,11 +808,16 @@ fun ForumScreen(
                     ids
                 }
                 val postsById = remember(snap.posts) { snap.posts.associateBy { it.id } }
-                val visible = if (focusPostId != null) {
-                    snap.posts.filter { it.id in descendants }
-                } else {
-                    // Tutte le risposte (anche quelle indirizzate a un singolo messaggio) restano visibili a tutta la classe.
-                    snap.posts
+                val visible = remember(snap.posts, focusPostId, descendants) {
+                    if (focusPostId != null) {
+                        snap.posts.filter { it.id in descendants }
+                    } else {
+                        // Tutte le risposte (anche quelle indirizzate a un singolo messaggio) restano visibili a tutta la classe.
+                        snap.posts
+                    }
+                }
+                val activeProposals = remember(calendarProposals) {
+                    calendarProposals.filter { it.status != "STALE" }
                 }
 
                 val chatListState = rememberLazyListState()
@@ -909,7 +921,7 @@ fun ForumScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (snap.thread.needsResolution || focusPostId != null) {
-                        item(key = "thread_banner") {
+                        item(key = "thread_banner", contentType = "banner") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -954,7 +966,7 @@ fun ForumScreen(
                     }
 
                     if (canSignModeration && deleteRequests.isNotEmpty()) {
-                        item(key = "thread_delete_requests") {
+                        item(key = "thread_delete_requests", contentType = "delete_requests") {
                             DeleteRequestsPanel(
                                 requests = deleteRequests,
                                 onApprove = { reqId ->
@@ -978,472 +990,145 @@ fun ForumScreen(
 
                     if (focusPostId == null) {
                         if (automaticPhase != null) {
-                            item(key = "aca_scanning") {
+                            item(key = "aca_scanning", contentType = "aca_scanning") {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     AilaAssistantWave(active = true, size = 20.dp)
                                     Text("AILA cerca impegni nella conversazione…", style = MaterialTheme.typography.bodySmall, color = AppTheme.PrimaryBlue)
                                 }
                             }
                         }
-                        calendarProposals.filter { it.status != "STALE" }.forEach { proposal ->
-                            item(key = "calendar-${proposal.id}") {
-                                AilaCard(containerColor = AppTheme.TintBlue) {
-                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(
-                                            if (proposal.status == "ACCEPTED") "Già aggiunto al calendario" else "Proposta per il calendario di classe",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = AppTheme.TintBlueInk
-                                        )
-                                        proposal.plan.actions.forEach { event ->
-                                            Text("${event.date} · ${event.title}${event.time?.let { " · $it" }.orEmpty()}", color = AppTheme.TextDark)
-                                            event.notes?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AppTheme.TextMuted) }
+                        items(
+                            items = activeProposals,
+                            key = { "calendar-${it.id}" },
+                            contentType = { "calendar_proposal" }
+                        ) { proposal ->
+                            AilaCard(containerColor = AppTheme.TintBlue) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        if (proposal.status == "ACCEPTED") "Già aggiunto al calendario" else "Proposta per il calendario di classe",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = AppTheme.TintBlueInk
+                                    )
+                                    proposal.plan.actions.forEach { event ->
+                                        Text("${event.date} · ${event.title}${event.time?.let { " · $it" }.orEmpty()}", color = AppTheme.TextDark)
+                                        event.notes?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AppTheme.TextMuted) }
+                                    }
+                                    Text(
+                                        "Proposta AI (${proposal.provider}) · verifica date e dettagli nelle fonti.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AppTheme.TextMuted
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        AilaTextButton(onClick = { focusPostId = proposal.sourcePostIds.firstOrNull { it != snap.thread.id } ?: snap.thread.id }) {
+                                            Text("Vedi origine")
                                         }
-                                        Text(
-                                            "Proposta AI (${proposal.provider}) · verifica date e dettagli nelle fonti.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = AppTheme.TextMuted
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            AilaTextButton(onClick = { focusPostId = proposal.sourcePostIds.firstOrNull { it != snap.thread.id } ?: snap.thread.id }) {
-                                                Text("Vedi origine")
-                                            }
-                                            if (proposal.status == "PENDING") {
-                                                AilaPrimaryButton(
-                                                    text = "Aggiungi",
-                                                    compact = true,
-                                                    enabled = !busy && policy.allows("CALENDAR"),
-                                                    onClick = { confirmingProposal = proposal }
-                                                )
-                                            }
+                                        if (proposal.status == "PENDING") {
+                                            AilaPrimaryButton(
+                                                text = "Aggiungi",
+                                                compact = true,
+                                                enabled = !busy && policy.allows("CALENDAR"),
+                                                onClick = { confirmingProposal = proposal }
+                                            )
                                         }
-                                        if (proposal.status == "PENDING" && !policy.allows("CALENDAR")) {
-                                            Text("Attiva il servizio Calendario in Impostazioni → AI per confermare.", style = MaterialTheme.typography.bodySmall, color = AppTheme.TextMuted)
-                                        }
+                                    }
+                                    if (proposal.status == "PENDING" && !policy.allows("CALENDAR")) {
+                                        Text("Attiva il servizio Calendario in Impostazioni → AI per confermare.", style = MaterialTheme.typography.bodySmall, color = AppTheme.TextMuted)
                                     }
                                 }
                             }
                         }
                         proposalError?.let { message ->
-                            item(key = "proposal_err") { Text(message, color = AppTheme.TextMuted, style = MaterialTheme.typography.bodySmall) }
+                            item(key = "proposal_err", contentType = "proposal_error") { Text(message, color = AppTheme.TextMuted, style = MaterialTheme.typography.bodySmall) }
                         }
                     }
 
                     if (snap.hasMore) {
-                        item(key = "load_more_posts") {
+                        item(key = "load_more_posts", contentType = "load_more") {
                             AilaTextButton(onClick = { launchWork { refresh(true) } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                                 Text("Carica messaggi precedenti")
                             }
                         }
                     }
 
-                    items(visible, key = { it.id }) { post ->
-                        val isFeatured = post.id == snap.thread.featuredPostId
-                        val isMine = post.author.isMe && !post.isAi
+                    items(
+                        items = visible,
+                        key = { it.id },
+                        contentType = { if (it.isAi) "post_ai" else "post" }
+                    ) { post ->
                         val quotedParent = remember(post.parentId, postsById, snap.thread.id) {
                             post.parentId?.takeIf { it != snap.thread.id }?.let { postsById[it] }
                         }
-                        val bubbleShape = if (isMine) {
-                            RoundedCornerShape(topStart = 18.dp, topEnd = 4.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
-                        } else {
-                            RoundedCornerShape(topStart = 4.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
-                        }
-                        val bubbleBg = when {
-                            post.isAi -> AppTheme.TintViolet.copy(alpha = 0.42f)
-                            isMine -> AppTheme.TintBlue.copy(alpha = 0.70f)
-                            else -> AppTheme.CardSurface
-                        }
-                        val bubbleBorder = when {
-                            isFeatured -> AppTheme.TintVioletInk.copy(alpha = 0.70f)
-                            post.isAi -> AppTheme.TintVioletInk.copy(alpha = 0.25f)
-                            isMine -> AppTheme.PrimaryBlue.copy(alpha = 0.28f)
-                            else -> AppTheme.Hairline
-                        }
-                        val timeLabel = remember(post.createdAt) { formatForumChatTime(post.createdAt) }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
-                            verticalAlignment = Alignment.Bottom
-                        ) {
-                            if (!isMine) {
-                                PostAuthorAvatar(post.author, post.isAi, size = 28.dp)
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Column(
-                                modifier = Modifier
-                                    .widthIn(min = 96.dp, max = 320.dp)
-                                    .clip(bubbleShape)
-                                    .background(bubbleBg)
-                                    .border(if (isFeatured) 1.5.dp else 1.dp, bubbleBorder, bubbleShape)
-                                    .combinedClickable(
-                                        onClick = {},
-                                        onLongClick = { menuPost = post }
-                                    )
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = if (isMine) "Tu" else post.author.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = when {
-                                            post.isAi -> AppTheme.TintVioletInk
-                                            isMine -> AppTheme.TintBlueInk
-                                            else -> AppTheme.PrimaryBlue
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (post.author.isOp) {
-                                        ForumStatusPill("OP", AppTheme.TintSlate, AppTheme.TintSlateInk)
-                                    } else if (post.isAi) {
-                                        ForumStatusPill("AI", AppTheme.TintViolet, AppTheme.TintVioletInk)
-                                    }
-                                    if (isFeatured) {
-                                        AppIcons.Star(Modifier.size(12.dp), AppTheme.TintVioletInk, filled = true)
-                                    }
-                                }
-
-                                if (quotedParent != null) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(AppTheme.BackgroundLight.copy(alpha = 0.55f))
-                                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            Modifier
-                                                .width(3.dp)
-                                                .height(26.dp)
-                                                .clip(RoundedCornerShape(2.dp))
-                                                .background(AppTheme.PrimaryBlue)
-                                        )
-                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                            Text(
-                                                text = if (quotedParent.author.isMe) "Tu" else quotedParent.author.label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = AppTheme.PrimaryBlue,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = quotedParent.body.ifBlank {
-                                                    quotedParent.attachments.firstOrNull()?.let { att ->
-                                                        when {
-                                                            att.mime.startsWith("audio/") -> "Messaggio vocale"
-                                                            att.mime.startsWith("image/") -> "Foto"
-                                                            else -> att.fileName
-                                                        }
-                                                    } ?: "Messaggio"
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = AppTheme.TextMuted,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (isFeatured) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(AppTheme.TintViolet)
-                                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        AppIcons.Star(Modifier.size(11.dp), AppTheme.TintVioletInk, filled = true)
-                                        Text("In evidenza", color = AppTheme.TintVioletInk, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-
-                                var shown = post.body
-                                post.mentions.filter { it.isMe }.forEach { shown = shown.replace("@${it.label}", "@Tu") }
-                                if (shown.isNotBlank()) {
-                                    if (post.isAi && !post.hidden) {
-                                        val formatted = remember(shown) { formatAilaMarkdown(shown) }
-                                        Text(
-                                            text = formatted,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = AppTheme.TextDark
-                                        )
-                                    } else {
-                                        Text(
-                                            text = shown,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (post.hidden) AppTheme.TextMuted else AppTheme.TextDark
-                                        )
-                                    }
-                                }
-
-                                post.attachments.forEach { a ->
-                                    LocalForumAttachment(a, !busy) { onOpenAttachment(a) }
-                                }
-
-                                if (timeLabel.isNotEmpty()) {
-                                    Text(
-                                        text = timeLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = AppTheme.TextMuted,
-                                        modifier = Modifier.align(Alignment.End)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Barra inferiore identica a quella di AILA Assistant (+ menu allegati, campo pillola, microfono, invio).
-                val hasDraft = body.isNotBlank() || pendingAttachments.isNotEmpty()
-                val canSend = !busy && !uploadingAttachment && rulesAccepted && hasDraft
-                val sendReply: () -> Unit = {
-                    val text = body
-                    val parent = replyTo?.id ?: focusPostId ?: snap.thread.id
-                    val mentions = snap.participants.filter { text.contains("@${it.label}") }.map { it.key }
-                    launchWork {
-                        val sent = repo.reply(snap.thread.id, text, snap.myIdentity?.anonymous ?: anonymous, parent, mentions, pendingAttachments.map { it.id })
-                        body = ""
-                        pendingAttachments = emptyList()
-                        replyTo = null
-                        refresh()
-                        if (sent.invokePerabot) {
-                            val p = AppContainer.acaRepository.preferences().preferences
-                            val request = ForumAiRequestDto(question = text, publish = true, replyToId = sent.id)
-                            if (!p.aiEnabled || !p.acaEnabled || "FORUM" !in p.services) {
-                                error = "Attiva AI, ACA e il servizio Forum in Impostazioni → AI."
-                                return@launchWork
-                            }
-                            if (!p.cloudConsent) {
-                                consentRequest = request
-                            } else {
-                                activity(AssistantAgentPhase.WRITING)
-                                repo.ai(snap.thread.id, text, true, sent.id)
-                                refresh()
-                            }
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = AppTheme.Space12)
-                        .padding(top = AppTheme.Space8, bottom = AppTheme.Space12),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    replyTo?.let { p ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(AppTheme.CardSurface)
-                                .border(1.dp, AppTheme.PrimaryBlue.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(Modifier.width(3.dp).height(26.dp).clip(RoundedCornerShape(2.dp)).background(AppTheme.PrimaryBlue))
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(
-                                    p.author.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AppTheme.PrimaryBlue,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (p.body.isNotBlank()) {
-                                    Text(
-                                        p.body,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AppTheme.TextMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .clickable { replyTo = null },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                AppIcons.Close(Modifier.size(14.dp), AppTheme.TextMuted)
-                            }
-                        }
-                    }
-
-                    if (pendingAttachments.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            pendingAttachments.forEach { a ->
-                                val isImg = a.mime.startsWith("image/", ignoreCase = true)
-                                val isAudio = a.mime.startsWith("audio/", ignoreCase = true)
-                                Row(
-                                    modifier = Modifier
-                                        .widthIn(min = 170.dp, max = 240.dp)
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(AppTheme.CardSurface)
-                                        .border(1.dp, AppTheme.PrimaryBlue.copy(alpha = 0.20f), RoundedCornerShape(20.dp))
-                                        .padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .size(34.dp)
-                                            .background(
-                                                when {
-                                                    isImg -> AppTheme.TintBlue
-                                                    isAudio -> AppTheme.TintGreen
-                                                    else -> AppTheme.TintViolet
-                                                },
-                                                RoundedCornerShape(12.dp)
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        when {
-                                            isImg -> AppIcons.Photo(Modifier.size(18.dp), AppTheme.TintBlueInk)
-                                            isAudio -> ForumMicGlyph(AppTheme.TintGreenInk)
-                                            else -> AppIcons.Document(Modifier.size(18.dp), AppTheme.TintVioletInk)
-                                        }
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            if (isAudio) "Messaggio vocale" else a.fileName,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color = AppTheme.TextDark
-                                        )
-                                        Text("Pronto per l’invio", style = MaterialTheme.typography.labelSmall, color = AppTheme.TextMuted)
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            pendingAttachments = pendingAttachments.filterNot { it.id == a.id }
-                                            scope.launch {
-                                                try { AppContainer.acaRepository.removeAttachment(a.id) } catch (_: Exception) {}
-                                            }
-                                        },
-                                        enabled = !busy,
-                                        modifier = Modifier.size(30.dp).semantics { contentDescription = "Rimuovi allegato ${a.fileName}" }
-                                    ) {
-                                        AppIcons.Close(Modifier.size(15.dp), AppTheme.TextMuted)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (uploadingAttachment) {
-                        Text("Invio allegato…", style = MaterialTheme.typography.labelSmall, color = AppTheme.PrimaryBlue)
-                    }
-
-                    if (recording) {
-                        ChatVoiceRecordingBar(
-                            onSend = {
-                                pendingDirectVoiceSend = true
-                                recorder.stop()
-                            },
-                            onCancel = {
-                                pendingDirectVoiceSend = false
-                                recorder.cancel()
-                            }
+                        ForumMessageBubble(
+                            post = post,
+                            isFeatured = post.id == snap.thread.featuredPostId,
+                            quotedParent = quotedParent,
+                            enabled = !busy,
+                            onLongClick = { menuPost = post },
+                            onOpenAttachment = onOpenAttachment
                         )
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(AppTheme.CardSurface, RoundedCornerShape(28.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            AilaIconButton(
-                                contentDescription = "Menu allegati",
-                                onClick = { attachmentsMenu = true },
-                                enabled = !busy && !uploadingAttachment,
-                                size = 40.dp
-                            ) { tint -> AppIcons.Plus(Modifier.size(22.dp), tint) }
+                    }
+                }
 
-                            AilaPillTextField(
-                                value = body,
-                                onValueChange = { body = it },
-                                placeholder = "Messaggio… (@ai)",
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(24.dp),
-                                containerColor = Color.Transparent,
-                                maxLines = 4,
-                                integrated = true,
-                                enabled = !busy
-                            )
-
-                            if (snap.myIdentity == null) {
-                                Box {
-                                    AilaIconButton(
-                                        contentDescription = if (anonymous) "Identità: Anonimo (tocca per cambiare)" else "Identità: Nome reale (tocca per cambiare)",
-                                        onClick = { identityMenuOpen = true },
-                                        enabled = !busy,
-                                        size = 40.dp
-                                    ) { _ ->
-                                        if (anonymous) AppIcons.Shield(Modifier.size(18.dp), AppTheme.PrimaryBlue)
-                                        else AppIcons.Profile(Modifier.size(18.dp), AppTheme.TintGreenInk)
-                                    }
-                                    DropdownMenu(
-                                        expanded = identityMenuOpen,
-                                        onDismissRequest = { identityMenuOpen = false }
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("Anonimo") },
-                                            leadingIcon = { AppIcons.Shield(Modifier.size(17.dp), AppTheme.PrimaryBlue) },
-                                            trailingIcon = if (anonymous) ({ AppIcons.Check(Modifier.size(16.dp), AppTheme.PrimaryBlue) }) else null,
-                                            onClick = {
-                                                anonymous = true
-                                                identityMenuOpen = false
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Nome reale") },
-                                            leadingIcon = { AppIcons.Profile(Modifier.size(17.dp), AppTheme.TintGreenInk) },
-                                            trailingIcon = if (!anonymous) ({ AppIcons.Check(Modifier.size(16.dp), AppTheme.TintGreenInk) }) else null,
-                                            onClick = {
-                                                anonymous = false
-                                                identityMenuOpen = false
-                                            }
-                                        )
-                                    }
+                ForumChatComposerBar(
+                    threadId = snap.thread.id,
+                    replyTo = replyTo,
+                    onClearReply = { replyTo = null },
+                    pendingAttachments = pendingAttachments,
+                    onRemovePendingAttachment = { attachment ->
+                        pendingAttachments = pendingAttachments.filterNot { it.id == attachment.id }
+                        scope.launch {
+                            try { AppContainer.acaRepository.removeAttachment(attachment.id) } catch (_: Exception) {}
+                        }
+                    },
+                    uploadingAttachment = uploadingAttachment,
+                    recording = recording,
+                    onStopVoiceSend = {
+                        pendingDirectVoiceSend = true
+                        recorder.stop()
+                    },
+                    onCancelVoice = {
+                        pendingDirectVoiceSend = false
+                        recorder.cancel()
+                    },
+                    onStartVoice = {
+                        error = null
+                        recorder.start()
+                    },
+                    onOpenAttachmentsMenu = { attachmentsMenu = true },
+                    busy = busy,
+                    rulesAccepted = rulesAccepted,
+                    showIdentityToggle = snap.myIdentity == null,
+                    anonymous = anonymous,
+                    onAnonymousChange = { anonymous = it },
+                    pendingMentionInsert = pendingMentionInsert,
+                    onConsumeMentionInsert = { pendingMentionInsert = null },
+                    onSendReply = { text, onSent ->
+                        val parent = replyTo?.id ?: focusPostId ?: snap.thread.id
+                        val mentions = snap.participants.filter { text.contains("@${it.label}") }.map { it.key }
+                        launchWork {
+                            val sent = repo.reply(snap.thread.id, text, snap.myIdentity?.anonymous ?: anonymous, parent, mentions, pendingAttachments.map { it.id })
+                            onSent()
+                            pendingAttachments = emptyList()
+                            replyTo = null
+                            refresh()
+                            if (sent.invokePerabot) {
+                                val p = AppContainer.acaRepository.preferences().preferences
+                                val request = ForumAiRequestDto(question = text, publish = true, replyToId = sent.id)
+                                if (!p.aiEnabled || !p.acaEnabled || "FORUM" !in p.services) {
+                                    error = "Attiva AI, ACA e il servizio Forum in Impostazioni → AI."
+                                    return@launchWork
                                 }
-                            }
-
-                            AilaIconButton(
-                                contentDescription = "Registra vocale",
-                                enabled = !busy && !uploadingAttachment && pendingAttachments.size < 5,
-                                size = 40.dp,
-                                onClick = {
-                                    error = null
-                                    recorder.start()
+                                if (!p.cloudConsent) {
+                                    consentRequest = request
+                                } else {
+                                    activity(AssistantAgentPhase.WRITING)
+                                    repo.ai(snap.thread.id, text, true, sent.id)
+                                    refresh()
                                 }
-                            ) { tint -> ForumMicGlyph(tint) }
-
-                            if (hasDraft) {
-                                ForumSendButton(enabled = canSend, onClick = sendReply)
                             }
                         }
                     }
-                }
+                )
             }
         }
     }
@@ -1554,7 +1239,8 @@ fun ForumScreen(
                         tint = AppTheme.TintViolet,
                         icon = { AilaAssistantMark(size = 18.dp, brush = androidx.compose.ui.graphics.SolidColor(AppTheme.TintVioletInk)) },
                         onClick = {
-                            body += if (body.endsWith(" ") || body.isEmpty()) "@ai " else " @ai "
+                            mentionSeq++
+                            pendingMentionInsert = mentionSeq to "@ai"
                             mentionsDialog = false
                         }
                     )
@@ -1566,7 +1252,8 @@ fun ForumScreen(
                             tint = AppTheme.TintBlue,
                             icon = { AppIcons.Profile(Modifier.size(18.dp), AppTheme.TintBlueInk) },
                             onClick = {
-                                body += if (body.endsWith(" ") || body.isEmpty()) "@${p.label} " else " @${p.label} "
+                                mentionSeq++
+                                pendingMentionInsert = mentionSeq to "@${p.label}"
                                 mentionsDialog = false
                             }
                         )
@@ -1931,7 +1618,7 @@ private fun ForumSheetContainer(
 private fun ForumStatusPill(text: String, tint: Color, ink: Color) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(ForumPillShape)
             .background(tint)
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
@@ -1950,7 +1637,7 @@ private fun ForumActionPill(
 ) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(ForumPillShape)
             .background(if (enabled) tint else AppTheme.TrackFill)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1967,9 +1654,9 @@ private fun ForumActionPill(
 private fun IdentityChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(ForumPillShape)
             .background(if (selected) AppTheme.TintBlue else AppTheme.TrackFill)
-            .border(1.dp, if (selected) AppTheme.PrimaryBlue.copy(alpha = 0.45f) else Color.Transparent, RoundedCornerShape(999.dp))
+            .border(1.dp, if (selected) AppTheme.PrimaryBlue.copy(alpha = 0.45f) else Color.Transparent, ForumPillShape)
             .clickable(role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2069,7 +1756,7 @@ private fun PostAuthorAvatar(author: ForumParticipantDto, isAi: Boolean, size: a
             author.anonymous -> AppIcons.Shield(Modifier.size(size * 0.48f), ink)
             else -> {
                 val initials = remember(author.label) {
-                    author.label.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                    author.label.trim().split(ForumWhiteSpaceRegex).filter { it.isNotEmpty() }
                         .take(2).joinToString("") { it.first().uppercaseChar().toString() }
                         .ifEmpty { "?" }
                 }
@@ -2079,6 +1766,418 @@ private fun PostAuthorAvatar(author: ForumParticipantDto, isAi: Boolean, size: a
                     fontWeight = FontWeight.SemiBold,
                     color = ink
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForumMessageBubble(
+    post: ForumPostDto,
+    isFeatured: Boolean,
+    quotedParent: ForumPostDto?,
+    enabled: Boolean,
+    onLongClick: () -> Unit,
+    onOpenAttachment: (ContentAttachmentDto) -> Unit
+) {
+    val isMine = post.author.isMe && !post.isAi
+    val bubbleShape = if (isMine) ForumMineBubbleShape else ForumOtherBubbleShape
+    val bubbleBg = when {
+        post.isAi -> AppTheme.TintViolet.copy(alpha = 0.42f)
+        isMine -> AppTheme.TintBlue.copy(alpha = 0.70f)
+        else -> AppTheme.CardSurface
+    }
+    val bubbleBorder = when {
+        isFeatured -> AppTheme.TintVioletInk.copy(alpha = 0.70f)
+        post.isAi -> AppTheme.TintVioletInk.copy(alpha = 0.25f)
+        isMine -> AppTheme.PrimaryBlue.copy(alpha = 0.28f)
+        else -> AppTheme.Hairline
+    }
+    val timeLabel = remember(post.createdAt) { formatForumChatTime(post.createdAt) }
+    val shown = remember(post.body, post.mentions) {
+        var text = post.body
+        for (mention in post.mentions) {
+            if (mention.isMe) text = text.replace("@${mention.label}", "@Tu")
+        }
+        text
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        if (!isMine) {
+            PostAuthorAvatar(post.author, post.isAi, size = 28.dp)
+            Spacer(Modifier.width(6.dp))
+        }
+        Column(
+            modifier = Modifier
+                .widthIn(min = 96.dp, max = 320.dp)
+                .clip(bubbleShape)
+                .background(bubbleBg)
+                .border(if (isFeatured) 1.5.dp else 1.dp, bubbleBorder, bubbleShape)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = onLongClick
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = if (isMine) "Tu" else post.author.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = when {
+                        post.isAi -> AppTheme.TintVioletInk
+                        isMine -> AppTheme.TintBlueInk
+                        else -> AppTheme.PrimaryBlue
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (post.author.isOp) {
+                    ForumStatusPill("OP", AppTheme.TintSlate, AppTheme.TintSlateInk)
+                } else if (post.isAi) {
+                    ForumStatusPill("AI", AppTheme.TintViolet, AppTheme.TintVioletInk)
+                }
+                if (isFeatured) {
+                    AppIcons.Star(Modifier.size(12.dp), AppTheme.TintVioletInk, filled = true)
+                }
+            }
+
+            if (quotedParent != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(ForumQuoteShape)
+                        .background(AppTheme.BackgroundLight.copy(alpha = 0.55f))
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        Modifier
+                            .width(3.dp)
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(AppTheme.PrimaryBlue)
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = if (quotedParent.author.isMe) "Tu" else quotedParent.author.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AppTheme.PrimaryBlue,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = quotedParent.body.ifBlank {
+                                quotedParent.attachments.firstOrNull()?.let { att ->
+                                    when {
+                                        att.mime.startsWith("audio/") -> "Messaggio vocale"
+                                        att.mime.startsWith("image/") -> "Foto"
+                                        else -> att.fileName
+                                    }
+                                } ?: "Messaggio"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppTheme.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (isFeatured) {
+                Row(
+                    modifier = Modifier
+                        .clip(ForumPillShape)
+                        .background(AppTheme.TintViolet)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    AppIcons.Star(Modifier.size(11.dp), AppTheme.TintVioletInk, filled = true)
+                    Text("In evidenza", color = AppTheme.TintVioletInk, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (shown.isNotBlank()) {
+                if (post.isAi && !post.hidden) {
+                    val formatted = remember(shown) { formatAilaMarkdown(shown) }
+                    Text(
+                        text = formatted,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AppTheme.TextDark
+                    )
+                } else {
+                    Text(
+                        text = shown,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (post.hidden) AppTheme.TextMuted else AppTheme.TextDark
+                    )
+                }
+            }
+
+            post.attachments.forEach { a ->
+                LocalForumAttachment(a, enabled) { onOpenAttachment(a) }
+            }
+
+            if (timeLabel.isNotEmpty()) {
+                Text(
+                    text = timeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AppTheme.TextMuted,
+                    modifier = Modifier.align(Alignment.End)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Barra inferiore isolata che possiede lo stato `body`: digitare non ricompone la LazyColumn dei messaggi.
+ */
+@Composable
+private fun ForumChatComposerBar(
+    threadId: String,
+    replyTo: ForumPostDto?,
+    onClearReply: () -> Unit,
+    pendingAttachments: List<ContentAttachmentDto>,
+    onRemovePendingAttachment: (ContentAttachmentDto) -> Unit,
+    uploadingAttachment: Boolean,
+    recording: Boolean,
+    onStopVoiceSend: () -> Unit,
+    onCancelVoice: () -> Unit,
+    onStartVoice: () -> Unit,
+    onOpenAttachmentsMenu: () -> Unit,
+    busy: Boolean,
+    rulesAccepted: Boolean,
+    showIdentityToggle: Boolean,
+    anonymous: Boolean,
+    onAnonymousChange: (Boolean) -> Unit,
+    pendingMentionInsert: Pair<Int, String>?,
+    onConsumeMentionInsert: () -> Unit,
+    onSendReply: (text: String, onSent: () -> Unit) -> Unit
+) {
+    var body by rememberSaveable(threadId) { mutableStateOf("") }
+    var identityMenuOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingMentionInsert) {
+        val mention = pendingMentionInsert?.second ?: return@LaunchedEffect
+        body += if (body.endsWith(" ") || body.isEmpty()) "$mention " else " $mention "
+        onConsumeMentionInsert()
+    }
+
+    val hasDraft = body.isNotBlank() || pendingAttachments.isNotEmpty()
+    val canSend = !busy && !uploadingAttachment && rulesAccepted && hasDraft
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AppTheme.Space12)
+            .padding(top = AppTheme.Space8, bottom = AppTheme.Space12),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        replyTo?.let { p ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AppTheme.CardSurface)
+                    .border(1.dp, AppTheme.PrimaryBlue.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(Modifier.width(3.dp).height(26.dp).clip(RoundedCornerShape(2.dp)).background(AppTheme.PrimaryBlue))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        p.author.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppTheme.PrimaryBlue,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (p.body.isNotBlank()) {
+                        Text(
+                            p.body,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppTheme.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onClearReply),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AppIcons.Close(Modifier.size(14.dp), AppTheme.TextMuted)
+                }
+            }
+        }
+
+        if (pendingAttachments.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                pendingAttachments.forEach { a ->
+                    val isImg = a.mime.startsWith("image/", ignoreCase = true)
+                    val isAudio = a.mime.startsWith("audio/", ignoreCase = true)
+                    Row(
+                        modifier = Modifier
+                            .widthIn(min = 170.dp, max = 240.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(AppTheme.CardSurface)
+                            .border(1.dp, AppTheme.PrimaryBlue.copy(alpha = 0.20f), RoundedCornerShape(20.dp))
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .background(
+                                    when {
+                                        isImg -> AppTheme.TintBlue
+                                        isAudio -> AppTheme.TintGreen
+                                        else -> AppTheme.TintViolet
+                                    },
+                                    RoundedCornerShape(12.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                isImg -> AppIcons.Photo(Modifier.size(18.dp), AppTheme.TintBlueInk)
+                                isAudio -> ForumMicGlyph(AppTheme.TintGreenInk)
+                                else -> AppIcons.Document(Modifier.size(18.dp), AppTheme.TintVioletInk)
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (isAudio) "Messaggio vocale" else a.fileName,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = AppTheme.TextDark
+                            )
+                            Text("Pronto per l’invio", style = MaterialTheme.typography.labelSmall, color = AppTheme.TextMuted)
+                        }
+                        IconButton(
+                            onClick = { onRemovePendingAttachment(a) },
+                            enabled = !busy,
+                            modifier = Modifier.size(30.dp).semantics { contentDescription = "Rimuovi allegato ${a.fileName}" }
+                        ) {
+                            AppIcons.Close(Modifier.size(15.dp), AppTheme.TextMuted)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (uploadingAttachment) {
+            Text("Invio allegato…", style = MaterialTheme.typography.labelSmall, color = AppTheme.PrimaryBlue)
+        }
+
+        if (recording) {
+            ChatVoiceRecordingBar(
+                onSend = onStopVoiceSend,
+                onCancel = onCancelVoice
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AppTheme.CardSurface, RoundedCornerShape(28.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                AilaIconButton(
+                    contentDescription = "Menu allegati",
+                    onClick = onOpenAttachmentsMenu,
+                    enabled = !busy && !uploadingAttachment,
+                    size = 40.dp
+                ) { tint -> AppIcons.Plus(Modifier.size(22.dp), tint) }
+
+                AilaPillTextField(
+                    value = body,
+                    onValueChange = { body = it },
+                    placeholder = "Messaggio… (@ai)",
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(24.dp),
+                    containerColor = Color.Transparent,
+                    maxLines = 4,
+                    integrated = true,
+                    enabled = !busy
+                )
+
+                if (showIdentityToggle) {
+                    Box {
+                        AilaIconButton(
+                            contentDescription = if (anonymous) "Identità: Anonimo (tocca per cambiare)" else "Identità: Nome reale (tocca per cambiare)",
+                            onClick = { identityMenuOpen = true },
+                            enabled = !busy,
+                            size = 40.dp
+                        ) { _ ->
+                            if (anonymous) AppIcons.Shield(Modifier.size(18.dp), AppTheme.PrimaryBlue)
+                            else AppIcons.Profile(Modifier.size(18.dp), AppTheme.TintGreenInk)
+                        }
+                        DropdownMenu(
+                            expanded = identityMenuOpen,
+                            onDismissRequest = { identityMenuOpen = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Anonimo") },
+                                leadingIcon = { AppIcons.Shield(Modifier.size(17.dp), AppTheme.PrimaryBlue) },
+                                trailingIcon = if (anonymous) ({ AppIcons.Check(Modifier.size(16.dp), AppTheme.PrimaryBlue) }) else null,
+                                onClick = {
+                                    onAnonymousChange(true)
+                                    identityMenuOpen = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Nome reale") },
+                                leadingIcon = { AppIcons.Profile(Modifier.size(17.dp), AppTheme.TintGreenInk) },
+                                trailingIcon = if (!anonymous) ({ AppIcons.Check(Modifier.size(16.dp), AppTheme.TintGreenInk) }) else null,
+                                onClick = {
+                                    onAnonymousChange(false)
+                                    identityMenuOpen = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                AilaIconButton(
+                    contentDescription = "Registra vocale",
+                    enabled = !busy && !uploadingAttachment && pendingAttachments.size < 5,
+                    size = 40.dp,
+                    onClick = onStartVoice
+                ) { tint -> ForumMicGlyph(tint) }
+
+                if (hasDraft) {
+                    ForumSendButton(
+                        enabled = canSend,
+                        onClick = {
+                            val text = body
+                            onSendReply(text) { body = "" }
+                        }
+                    )
+                }
             }
         }
     }
@@ -2097,22 +2196,27 @@ private fun DotsMoreGlyph(modifier: Modifier, color: Color) {
 
 @Composable
 private fun ForumMicGlyph(tint: Color) {
-    Canvas(Modifier.size(18.dp)) {
-        val w = size.width
-        val h = size.height
-        val stroke = w * 0.10f
-        // Capsula microfono
-        drawLine(tint, Offset(w * 0.5f, h * 0.18f), Offset(w * 0.5f, h * 0.48f), strokeWidth = w * 0.28f, cap = StrokeCap.Round)
-        // Arco inferiore con curva quadratica (evita drawArc su Android Skiko)
-        val cup = Path().apply {
-            moveTo(w * 0.22f, h * 0.46f)
-            quadraticBezierTo(w * 0.24f, h * 0.72f, w * 0.50f, h * 0.72f)
-            quadraticBezierTo(w * 0.76f, h * 0.72f, w * 0.78f, h * 0.46f)
-        }
-        drawPath(cup, tint, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawLine(tint, Offset(w * 0.5f, h * 0.72f), Offset(w * 0.5f, h * 0.88f), strokeWidth = stroke, cap = StrokeCap.Round)
-        drawLine(tint, Offset(w * 0.34f, h * 0.88f), Offset(w * 0.66f, h * 0.88f), strokeWidth = stroke, cap = StrokeCap.Round)
-    }
+    Spacer(
+        Modifier
+            .size(18.dp)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val stroke = w * 0.10f
+                val cup = Path().apply {
+                    moveTo(w * 0.22f, h * 0.46f)
+                    quadraticBezierTo(w * 0.24f, h * 0.72f, w * 0.50f, h * 0.72f)
+                    quadraticBezierTo(w * 0.76f, h * 0.72f, w * 0.78f, h * 0.46f)
+                }
+                val cupStroke = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                onDrawBehind {
+                    drawLine(tint, Offset(w * 0.5f, h * 0.18f), Offset(w * 0.5f, h * 0.48f), strokeWidth = w * 0.28f, cap = StrokeCap.Round)
+                    drawPath(cup, tint, style = cupStroke)
+                    drawLine(tint, Offset(w * 0.5f, h * 0.72f), Offset(w * 0.5f, h * 0.88f), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(w * 0.34f, h * 0.88f), Offset(w * 0.66f, h * 0.88f), strokeWidth = stroke, cap = StrokeCap.Round)
+                }
+            }
+    )
 }
 
 @Composable

@@ -5,7 +5,6 @@ package circolareplus.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
@@ -132,8 +131,11 @@ fun SeatMapScreen(
         if (generatedProposalsReady && !showManagement) onShowGeneratedProposals()
     }
     if (showResetDialog && onRequestRotationReset != null) {
+        val sortedStudents = remember(studentsMap) {
+            studentsMap.values.sortedWith(compareBy({ it.lastName.lowercase() }, { it.firstName.lowercase() }))
+        }
         RotationResetRequestDialog(
-            students = studentsMap.values.sortedWith(compareBy({ it.lastName.lowercase() }, { it.firstName.lowercase() })),
+            students = sortedStudents,
             onSubmit = { ids, reason ->
                 onRequestRotationReset(ids, reason)
                 resetRequestsVersion++
@@ -383,7 +385,7 @@ fun SeatMapScreen(
         }
         }
         val adminPanel: @Composable () -> Unit = {
-            Column(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -750,26 +752,43 @@ fun SeatMapScreen(
             }
         }
 
-            // I banchi entrano a cascata (prime file) e quello evidenziato "pulsa" al centro della
-            // scena: prima la mappa compariva tutta di colpo e il banco trovato cambiava colore
-            // e basta, facile da non notare.
-            itemsIndexed(deskCells) { cellIndex, cell ->
+            itemsIndexed(
+                items = deskCells,
+                key = { cellIndex, cell ->
+                    if (cell != null) "desk-${cell.value.row}-${cell.value.column}" else "empty-$cellIndex"
+                },
+                contentType = { _, cell ->
+                    when {
+                        cell == null -> "spacer"
+                        cell.value.isVacantDesk -> "vacant"
+                        else -> "desk"
+                    }
+                }
+            ) { _, cell ->
                 if (cell != null) {
-                    if (cell.value.isVacantDesk) {
+                    val desk = cell.value
+                    if (desk.isVacantDesk) {
                         // v1.1.6: banco senza occupanti della disposizione completa — fuori
                         // dall'editor non si vede: resta solo un "buco bianco" nella griglia,
                         // che però mantiene le sue celle e non sposta le coppie vicine.
-                        VacantDeskBlankSlot(
-                            modifier = Modifier.ailaAppear(3 + cellIndex),
-                            desk = cell.value
-                        )
+                        VacantDeskBlankSlot(desk = desk)
                     } else {
+                        val isFocusedDesk = highlightedId != null && cell.index == highlightedDeskIndex
+                        val focusedSeatIndex = if (isFocusedDesk) {
+                            when {
+                                desk.studentAId == highlightedId -> 0
+                                desk.studentBId == highlightedId -> 1
+                                desk.hasThirdSeat && desk.studentCId == highlightedId -> 2
+                                else -> -1
+                            }
+                        } else -1
                         SeatMapDeskCard(
-                            modifier = Modifier.ailaAppear(3 + cellIndex),
-                            desk = cell.value,
+                            desk = desk,
                             studentsMap = studentsMap,
-                            showThirdSeat = cell.value.hasThirdSeat,
-                            focusedStudentId = highlightedId
+                            showThirdSeat = desk.hasThirdSeat,
+                            canFocus = true,
+                            isFocusedDesk = isFocusedDesk,
+                            focusedSeatIndex = focusedSeatIndex
                         )
                     }
                 } else {
@@ -1217,9 +1236,10 @@ private fun DeskPositionsEditor(
     studentCount: Int,
     preferredDeskSeats: Int
 ) {
-    val rows = (slots.maxOfOrNull { it.row } ?: 0) + 1
-    val columns = (slots.maxOfOrNull { it.column } ?: 0) + 1
-    val capacity = slots.sumOf { it.seats }
+    val slotsByPos = remember(slots) { slots.associateBy { it.row to it.column } }
+    val rows = remember(slots) { (slots.maxOfOrNull { it.row } ?: 0) + 1 }
+    val columns = remember(slots) { (slots.maxOfOrNull { it.column } ?: 0) + 1 }
+    val capacity = remember(slots) { slots.sumOf { it.seats } }
     Column(verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
         Stepper("File", rows, 1, 10, { onChange(SeatMapOptimizer.resizeDeskSlots(slots, it, columns, preferredDeskSeats)) })
         Stepper("Colonne", columns, 1, 8, { onChange(SeatMapOptimizer.resizeDeskSlots(slots, rows, it, preferredDeskSeats)) })
@@ -1231,7 +1251,7 @@ private fun DeskPositionsEditor(
             Text("Fila ${row + 1}", style = MaterialTheme.typography.labelMedium, color = AppTheme.TextMuted)
             Row(horizontalArrangement = Arrangement.spacedBy(AppTheme.Space4)) {
                 repeat(columns) { column ->
-                    val slot = slots.first { it.row == row && it.column == column }
+                    val slot = slotsByPos[row to column] ?: return@repeat
                     val label = when (slot.seats) { 2 -> "Coppia"; 3 -> "Trio"; else -> "Libero" }
                     Box(
                         modifier = Modifier.weight(1f).heightIn(min = 56.dp)
@@ -1253,7 +1273,9 @@ private fun DeskPositionsEditor(
                 }
             }
         }
-        val valid = capacity >= studentCount && slots.groupBy { it.row }.values.all { row -> row.any { it.seats > 0 } }
+        val valid = remember(slots, capacity, studentCount) {
+            capacity >= studentCount && slots.groupBy { it.row }.values.all { row -> row.any { it.seats > 0 } }
+        }
         Text(
             when {
                 capacity < studentCount -> "Posti: $capacity su $studentCount necessari (ne mancano ${studentCount - capacity})."

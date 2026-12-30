@@ -24,6 +24,7 @@ fun main() {
     AppTheme.accent = AilaAccent.fromKey(AppContainer.settings.accentKey)
     AppTheme.secondaryAccent = circolareplus.design.AilaAccent.fromKey(AppContainer.settings.secondaryAccentKey)
     AppTheme.tertiaryAccent = circolareplus.design.AilaAccent.fromKey(AppContainer.settings.tertiaryAccentKey)
+    AppTheme.liteEffectsOverride = AppContainer.settings.liteEffectsOverride
 
     // Service worker, notifiche push, rientro in primo piano (come onStart/onResume su Android).
     circolareplus.web.installWebLifecycle()

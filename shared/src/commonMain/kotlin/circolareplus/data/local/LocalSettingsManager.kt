@@ -37,10 +37,18 @@ class LocalSettingsManager(
     private val notificationChanges = MutableStateFlow(0)
     val notificationRevision = notificationChanges.asStateFlow()
 
+    private var aiPreferencesCache: circolareplus.data.remote.dto.AcaPreferencesDto? = null
+    private var classificationCache: Map<Int, CircularAiClassification>? = null
+
     var cachedAiPreferences: circolareplus.data.remote.dto.AcaPreferencesDto
-        get() = runCatching { Json.decodeFromString<circolareplus.data.remote.dto.AcaPreferencesDto>(settings.getString("aca_policy_v1", "{}")) }
-            .getOrDefault(circolareplus.data.remote.dto.AcaPreferencesDto())
-        set(value) { settings.putString("aca_policy_v1", Json.encodeToString(value)); circolareplus.ai.AcaPolicyState.preferences = value }
+        get() = aiPreferencesCache ?: runCatching {
+            Json.decodeFromString<circolareplus.data.remote.dto.AcaPreferencesDto>(settings.getString("aca_policy_v1", "{}"))
+        }.getOrDefault(circolareplus.data.remote.dto.AcaPreferencesDto()).also { aiPreferencesCache = it }
+        set(value) {
+            aiPreferencesCache = value
+            settings.putString("aca_policy_v1", Json.encodeToString(value))
+            circolareplus.ai.AcaPolicyState.preferences = value
+        }
     var pendingAiPolicySync: Boolean
         get() = settings.getBoolean("aca_policy_pending", false)
         set(value) { settings.putBoolean("aca_policy_pending", value) }
@@ -77,6 +85,7 @@ class LocalSettingsManager(
         private const val KEY_SUBMITTED_POLLS = "submitted_polls"
         private const val KEY_DARK_MODE = "dark_mode"
         private const val KEY_UI_STYLE = "ui_style"
+        private const val KEY_LITE_EFFECTS = "lite_effects_override"
         private const val KEY_ACCENT = "accent_color"
         private const val KEY_SUBJECT_COLORS_ENABLED = "subject_colors_enabled"
         private const val KEY_SUBJECT_COLOR_OVERRIDES = "subject_color_overrides"
@@ -391,6 +400,19 @@ class LocalSettingsManager(
     var uiStyleKey: String
         get() = settings.getString(KEY_UI_STYLE, "auto")
         set(value) = settings.putString(KEY_UI_STYLE, value)
+
+    /** Scelta manuale "Effetti leggeri": null = Automatico, true = Attivi, false = Disattivi. */
+    var liteEffectsOverride: Boolean?
+        get() = when (settings.getStringOrNull(KEY_LITE_EFFECTS)) {
+            "on" -> true
+            "off" -> false
+            else -> null
+        }
+        set(value) = when (value) {
+            true -> settings.putString(KEY_LITE_EFFECTS, "on")
+            false -> settings.putString(KEY_LITE_EFFECTS, "off")
+            null -> settings.remove(KEY_LITE_EFFECTS)
+        }
 
     /** Ultima risposta buona dal server: e' l'eta' dei dati mostrati quando si e' offline. */
     var lastOnlineSyncMillis: Long
@@ -713,12 +735,13 @@ class LocalSettingsManager(
      * sono spiegazioni, e tenerli bloccherebbe una nuova analisi.
      */
     fun readClassificationCache(): Map<Int, CircularAiClassification> {
-        val raw = settings.getStringOrNull(KEY_CIRCULAR_ANALYSES) ?: return emptyMap()
+        classificationCache?.let { return it }
+        val raw = settings.getStringOrNull(KEY_CIRCULAR_ANALYSES) ?: return emptyMap<Int, CircularAiClassification>().also { classificationCache = it }
         return try {
             json.decodeFromString<List<CircularAiClassification>>(raw).associateBy { it.circularNumber }
         } catch (e: Exception) {
             emptyMap()
-        }
+        }.also { classificationCache = it }
     }
 
     fun saveClassification(classification: CircularAiClassification) {
@@ -727,6 +750,7 @@ class LocalSettingsManager(
             .values
             .sortedByDescending { it.circularNumber }
             .take(MAX_CACHED_ANALYSES)
+        classificationCache = updated.associateBy { it.circularNumber }
         settings.putString(KEY_CIRCULAR_ANALYSES, json.encodeToString(updated))
     }
 
@@ -743,6 +767,7 @@ class LocalSettingsManager(
             if (current == null || current.tier <= analysis.tier) merged[analysis.circularNumber] = analysis
         }
         val updated = merged.values.sortedByDescending { it.circularNumber }.take(MAX_CACHED_ANALYSES)
+        classificationCache = updated.associateBy { it.circularNumber }
         settings.putString(KEY_CIRCULAR_ANALYSES, json.encodeToString(updated))
     }
 
@@ -787,6 +812,8 @@ class LocalSettingsManager(
      * stesso telefono si ritrovava chiave Gemini e conversazioni dell'altro.
      */
     fun clearUserData() {
+        aiPreferencesCache = null
+        classificationCache = null
         settings.remove("aca_policy_v1"); settings.remove("aca_policy_pending")
         circolareplus.ai.AcaPolicyState.preferences = circolareplus.data.remote.dto.AcaPreferencesDto()
         circolareplus.platform.IncomingContentInbox.clear()
@@ -814,6 +841,8 @@ class LocalSettingsManager(
      * sola per installazione.
      */
     fun clear() {
+        aiPreferencesCache = null
+        classificationCache = null
         val onboardingSeen = hasSeenOnboarding
         clearSecrets()
         settings.clear()

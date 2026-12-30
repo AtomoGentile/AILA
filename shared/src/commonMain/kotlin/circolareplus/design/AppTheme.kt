@@ -95,14 +95,16 @@ object AppTheme {
      */
     var reduceMotion by mutableStateOf(false)
 
+    /** Scelta manuale "Effetti leggeri" dalle Impostazioni (null = Automatico). */
+    var liteEffectsOverride by mutableStateOf<Boolean?>(null)
+
     /**
-     * Effetti pesanti spenti: vero nella PWA. Sul web il disegno e la logica stanno su un solo
-     * thread, quindi la sfocatura in tempo reale della barra (Haze), quella dello sfondo dietro ai
-     * fogli e le animazioni che girano senza fine (pulsazioni, aurora, aloni) costano a ogni
-     * fotogramma e fanno scattare anche lo scorrimento. L'aspetto resta lo stesso, senza il
-     * movimento decorativo.
+     * Effetti pesanti spenti: vero di default nella PWA e sui dispositivi base gamma
+     * (Android low-RAM / pre-Android 12 / <= 4 core, iOS in Risparmio Energetico o <= 3.5 GB RAM).
+     * L'utente puo' forzare Attivi o Disattivi dalle Impostazioni > Aspetto.
      */
-    val liteEffects: Boolean get() = circolareplus.platform.isWeb()
+    val liteEffects: Boolean
+        get() = liteEffectsOverride ?: (circolareplus.platform.isWeb() || circolareplus.platform.isLowEndDevice())
 
     /** Stile grafico scelto (Impostazioni); persiste in LocalSettingsManager. */
     var uiStyle by mutableStateOf(UiStyle.AUTO)

@@ -8,6 +8,11 @@ actual fun isAndroid(): Boolean = false
 
 actual fun isWeb(): Boolean = false
 
+actual fun isLowEndDevice(): Boolean {
+    val info = platform.Foundation.NSProcessInfo.processInfo
+    return info.isLowPowerModeEnabled() || info.physicalMemory <= 3_500_000_000UL
+}
+
 // iOS non espone il raggio in un'API pubblica: "_displayCornerRadius" di UIScreen e' la chiave
 // usata comunemente (esiste da iOS 13, vale 0 sugli schermi squadrati). In punti, cioe' in dp.
 @androidx.compose.runtime.Composable

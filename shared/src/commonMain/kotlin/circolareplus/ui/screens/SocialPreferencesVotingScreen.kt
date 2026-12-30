@@ -34,6 +34,9 @@ import circolareplus.util.formatDayMonth
 import kotlinx.coroutines.CancellationException
 
 private const val MAX_EXTREME_VOTES = 2
+private val VoteBudgetShape = RoundedCornerShape(12.dp)
+private val ScoreButtonShapeDefault = RoundedCornerShape(14.dp)
+private val ScoreButtonShapeNothing = RoundedCornerShape(8.dp)
 
 @Composable
 fun SocialPreferencesVotingScreen(
@@ -70,11 +73,33 @@ fun SocialPreferencesVotingScreen(
         }
     }
 
-    val remainingPlusTwo = MAX_EXTREME_VOTES -
-        currentVotes.values.count { it == SocialPreferenceScore.STRONG_AFFINITY }
-    val remainingMinusTwo = MAX_EXTREME_VOTES -
-        currentVotes.values.count { it == SocialPreferenceScore.STRONG_REJECTION }
-    val votedCount = classmates.count { it.id in currentVotes }
+    val lastSeatByStudent = remember(publishedMaps) {
+        buildMap<String, String> {
+            for (map in publishedMaps) {
+                val date = formatDayMonth(map.publishedAt).ifBlank { map.publishedAt.take(10) }
+                for (desk in map.assignments) {
+                    val label = "Fila ${desk.row + 1}, banco ${desk.column + 1} · $date"
+                    desk.studentAId?.let { if (it !in this) this[it] = label }
+                    desk.studentBId?.let { if (it !in this) this[it] = label }
+                    desk.studentCId?.let { if (it !in this) this[it] = label }
+                }
+            }
+        }
+    }
+
+    val (remainingPlusTwo, remainingMinusTwo, votedCount) = remember(currentVotes, classmates) {
+        var plusTwoUsed = 0
+        var minusTwoUsed = 0
+        for (score in currentVotes.values) {
+            when (score) {
+                SocialPreferenceScore.STRONG_AFFINITY -> plusTwoUsed++
+                SocialPreferenceScore.STRONG_REJECTION -> minusTwoUsed++
+                else -> {}
+            }
+        }
+        val voted = classmates.count { it.id in currentVotes }
+        Triple(MAX_EXTREME_VOTES - plusTwoUsed, MAX_EXTREME_VOTES - minusTwoUsed, voted)
+    }
     val isComplete = votedCount == classmates.size
 
     Column(
@@ -101,7 +126,7 @@ fun SocialPreferencesVotingScreen(
                     total = classmates.size,
                     remainingPlusTwo = remainingPlusTwo.coerceAtLeast(0),
                     remainingMinusTwo = remainingMinusTwo.coerceAtLeast(0),
-                    lastSeat = currentUserId?.let { publishedMaps.lastSeatLabel(it) },
+                    lastSeat = currentUserId?.let { lastSeatByStudent[it] },
                     historyUnavailable = historyUnavailable
                 )
             }
@@ -128,7 +153,7 @@ fun SocialPreferencesVotingScreen(
                                 Text("Da votare", style = MaterialTheme.typography.labelSmall, color = AppTheme.TextMuted)
                             }
                         }
-                        publishedMaps.lastSeatLabel(classmate.id)?.let { lastSeat ->
+                        lastSeatByStudent[classmate.id]?.let { lastSeat ->
                             Text(lastSeat, style = MaterialTheme.typography.bodySmall, color = AppTheme.TextMuted)
                         }
                     }
@@ -235,9 +260,8 @@ private fun VotingSummary(
 
 @Composable
 private fun VoteBudget(label: String, remaining: Int, background: Color, textColor: Color, modifier: Modifier) {
-    val shape = RoundedCornerShape(12.dp)
     Row(
-        modifier = modifier.background(background, shape).padding(horizontal = AppTheme.Space8, vertical = 6.dp),
+        modifier = modifier.background(background, VoteBudgetShape).padding(horizontal = AppTheme.Space8, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -260,7 +284,7 @@ private fun RowScope.SocialScoreButton(
         SocialPreferenceScore.MILD_REJECTION -> Triple("−1", "Preferirei di no", AppTheme.PrefMinusOne)
         SocialPreferenceScore.STRONG_REJECTION -> Triple("−2", "Rifiuto assoluto", AppTheme.PrefMinusTwo)
     }
-    val shape = RoundedCornerShape(if (AppTheme.isNothing) 8.dp else 14.dp)
+    val shape = if (AppTheme.isNothing) ScoreButtonShapeNothing else ScoreButtonShapeDefault
     val borderColor = when {
         isSelected -> selectedColor
         enabled -> AppTheme.FieldOutline
@@ -287,12 +311,4 @@ private fun RowScope.SocialScoreButton(
             }
         )
     }
-}
-
-private fun List<PublishedSeatMap>.lastSeatLabel(studentId: String): String? = firstNotNullOfOrNull { map ->
-    val desk = map.assignments.firstOrNull {
-        studentId == it.studentAId || studentId == it.studentBId || studentId == it.studentCId
-    } ?: return@firstNotNullOfOrNull null
-    val date = formatDayMonth(map.publishedAt).ifBlank { map.publishedAt.take(10) }
-    "Fila ${desk.row + 1}, banco ${desk.column + 1} · $date"
 }

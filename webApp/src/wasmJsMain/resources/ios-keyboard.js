@@ -178,7 +178,8 @@
   // difetto che Compose corregge dalla 1.12 (CMP-10079) annullando il touchend: qui lo si fa solo
   // per i tocchi che cadono su un campo di testo. Il touchend e' anche un evento di gesto sicuro
   // dove rimettere a fuoco l'appoggio.
-  document.addEventListener('touchend', function (e) {
+  function onPendingTouchEnd(e) {
+    document.removeEventListener('touchend', onPendingTouchEnd, { capture: true });
     var p = pending;
     pending = null;
     if (!p || Date.now() - p.t > 800) return;
@@ -200,12 +201,19 @@
     }
     // Compose non ha ancora creato il campo: l'appoggio apre la tastiera, poi subentrera' Compose.
     arm(p.box);
-  }, { capture: true, passive: false });
+  }
+
+  function clearPending() {
+    if (pending) {
+      pending = null;
+      document.removeEventListener('touchend', onPendingTouchEnd, { capture: true });
+    }
+  }
 
   // Ripiego se il touchend non c'e' stato (altri dispositivi di puntamento).
   document.addEventListener('click', function () {
     var p = pending;
-    pending = null;
+    clearPending();
     if (!p || Date.now() - p.t > 1000) return;
     var r = getRoot();
     if (r && isEditable(r.activeElement)) return;
@@ -213,13 +221,13 @@
   }, { capture: true, passive: true });
 
   document.addEventListener('pointerdown', function (e) {
-    pending = null;
+    clearPending();
     down = e.pointerType === 'mouse' ? null : { x: e.clientX, y: e.clientY, t: Date.now() };
   }, { capture: true, passive: true });
 
   document.addEventListener('pointercancel', function () {
     down = null;
-    pending = null;
+    clearPending();
   }, { capture: true, passive: true });
 
   document.addEventListener('pointerup', function (e) {
@@ -237,5 +245,6 @@
     // Serve anche a tastiera gia' aperta: touchend deve sempre proteggere il
     // fuoco dagli eventi mouse di compatibilita' sui campi di testo.
     pending = { box: box, t: Date.now() };
+    document.addEventListener('touchend', onPendingTouchEnd, { capture: true, passive: false });
   }, { capture: true, passive: true });
 })();

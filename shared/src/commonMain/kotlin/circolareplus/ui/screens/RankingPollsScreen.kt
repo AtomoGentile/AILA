@@ -18,8 +18,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -186,7 +189,14 @@ private fun RankingPollCard(
     }
 
     AilaCard(modifier = modifier) {
-        Column(modifier = Modifier.padding(AppTheme.Space16).then(if(AppTheme.isNothing) Modifier else Modifier.animateContentSize())) {
+        Column(
+            modifier = Modifier
+                .padding(AppTheme.Space16)
+                .then(
+                    if (AppTheme.isNothing || AppTheme.liteEffects || AppTheme.reduceMotion) Modifier
+                    else Modifier.animateContentSize()
+                )
+        ) {
             Row(verticalAlignment = Alignment.Top) {
                 Text(
                     text = poll.question,
@@ -378,6 +388,7 @@ private fun DraggableRankingList(
         dragOffset = 0f
     }
 
+    val rowShape = remember(AppTheme.SmallElementRadius) { RoundedCornerShape(AppTheme.SmallElementRadius) }
     Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
         order.forEachIndexed { index, optionId ->
             key(optionId) {
@@ -410,6 +421,7 @@ private fun DraggableRankingList(
                     onMoveUp = { onOrderChange(order.swapped(index, index - 1)) },
                     onMoveDown = { onOrderChange(order.swapped(index, index + 1)) },
                     isDragged = isDragged,
+                    rowShape = rowShape,
                     handleModifier = handleModifier,
                     modifier = Modifier
                         .onSizeChanged { rowHeights[optionId] = it.height }
@@ -420,7 +432,7 @@ private fun DraggableRankingList(
                                 scaleX = if(AppTheme.isNothing)1f else 1.02f
                                 scaleY = if(AppTheme.isNothing)1f else 1.02f
                                 shadowElevation = if(AppTheme.isNothing)0f else 8.dp.toPx()
-                                shape = RoundedCornerShape(AppTheme.SmallElementRadius)
+                                shape = rowShape
                                 clip = true
                             }
                         }
@@ -441,13 +453,14 @@ private fun RankingDraftRow(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     isDragged: Boolean = false,
+    rowShape: RoundedCornerShape = RoundedCornerShape(AppTheme.SmallElementRadius),
     handleModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(AppTheme.SmallElementRadius))
+            .clip(rowShape)
             .background(if(AppTheme.isNothing) {if(isDragged)AppTheme.TrackFill else AppTheme.CardSurface} else if (isDragged) AppTheme.TintBlue else AppTheme.TintSlate)
             .padding(end = AppTheme.Space4, top = AppTheme.Space4, bottom = AppTheme.Space4),
         verticalAlignment = Alignment.CenterVertically
@@ -512,18 +525,29 @@ private fun PositionBadge(position: Int, highlighted: Boolean) {
 /** Classifica della classe: posizione, opzione, barra proporzionale ai punti. */
 @Composable
 private fun RankingResults(results: List<RankingPollResultDto>, maxPoints: Int, myFirstId: String?) {
+    // A pari punti (e pari primi posti) la posizione è la stessa: precalcolo O(N).
+    val positions = remember(results) {
+        val firstIndexByScore = HashMap<Pair<Int, Int>, Int>(results.size)
+        IntArray(results.size) { index ->
+            val r = results[index]
+            val first = firstIndexByScore.getOrPut(r.points to r.firstPlaces) { index }
+            first + 1
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(AppTheme.Space8)) {
         results.forEachIndexed { index, result ->
-            // A pari punti (e pari primi posti) la posizione è la stessa: niente vincitori a caso.
-            val position = results.indexOfFirst {
-                it.points == result.points && it.firstPlaces == result.firstPlaces
-            } + 1
-            val fraction = if (maxPoints > 0) result.points.toFloat() / maxPoints else 0f
-            val animated by animateFloatAsState(
-                targetValue = fraction.coerceIn(0f, 1f),
-                animationSpec = ailaMoveSpec(AilaDuration.Slow),
-                label = "rankingResultBar"
-            )
+            val position = positions[index]
+            val fraction = if (maxPoints > 0) (result.points.toFloat() / maxPoints).coerceIn(0f, 1f) else 0f
+            val barColor = if (position == 1) AppTheme.PrimaryBlue else AppTheme.TextFaint
+            val barProgressState = if (AppTheme.reduceMotion || AppTheme.liteEffects) {
+                rememberUpdatedState(fraction)
+            } else {
+                animateFloatAsState(
+                    targetValue = fraction,
+                    animationSpec = ailaMoveSpec(AilaDuration.Slow),
+                    label = "rankingResultBar"
+                )
+            }
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PositionBadge(position = position, highlighted = position == 1 && result.points > 0)
@@ -553,15 +577,17 @@ private fun RankingResults(results: List<RankingPollResultDto>, maxPoints: Int, 
                         .height(6.dp)
                         .clip(CircleShape)
                         .background(AppTheme.TintSlate)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(animated)
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .background(if (position == 1) AppTheme.PrimaryBlue else AppTheme.TextFaint)
-                    )
-                }
+                        .drawBehind {
+                            val p = barProgressState.value
+                            if (p > 0f) {
+                                drawRoundRect(
+                                    color = barColor,
+                                    size = Size(size.width * p, size.height),
+                                    cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                                )
+                            }
+                        }
+                )
             }
         }
         if (myFirstId != null) {

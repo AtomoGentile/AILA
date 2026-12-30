@@ -66,64 +66,93 @@ fun AnimatedFilterChip(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
+    val still = AppTheme.liteEffects || AppTheme.reduceMotion
+
     // Animazione colore di sfondo. Se il colore di selezione lo disegna il riquadro condiviso
     // (dentro un AilaSlidingChipRow), la chip da inattiva resta trasparente invece che una card
     // bianca a sé — altrimenti sembravano tante schede separate invece di un'unica barra.
-    val backgroundColor by animateColorAsState(
-        targetValue = when {
-            isSelected && drawSelectionBackground -> activeBackgroundColor
-            !drawSelectionBackground -> Color.Transparent
-            else -> inactiveBackgroundColor
-        },
-        animationSpec = tween(durationMillis = 220),
-        label = "chipBgColor"
-    )
+    val targetBg = when {
+        isSelected && drawSelectionBackground -> activeBackgroundColor
+        !drawSelectionBackground -> Color.Transparent
+        else -> inactiveBackgroundColor
+    }
+    val backgroundColor = if (drawSelectionBackground && !still) {
+        animateColorAsState(
+            targetValue = targetBg,
+            animationSpec = tween(durationMillis = 220),
+            label = "chipBgColor"
+        ).value
+    } else targetBg
 
     // Animazione colore del bordo
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isSelected && drawSelectionBackground -> activeBackgroundColor
-            !drawSelectionBackground -> Color.Transparent
-            else -> AppTheme.FieldOutline
-        },
-        animationSpec = tween(durationMillis = 220),
-        label = "chipBorderColor"
-    )
+    val targetBorder = when {
+        isSelected && drawSelectionBackground -> activeBackgroundColor
+        !drawSelectionBackground -> Color.Transparent
+        else -> AppTheme.FieldOutline
+    }
+    val borderColor = if (drawSelectionBackground && !still) {
+        animateColorAsState(
+            targetValue = targetBorder,
+            animationSpec = tween(durationMillis = 220),
+            label = "chipBorderColor"
+        ).value
+    } else targetBorder
 
     // Animazione colore del testo
-    val textColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            if (AppTheme.isNothing) AppTheme.OnSelection else activeTextColor ?: if (drawSelectionBackground) Color.White else AppTheme.OnSelection
-        } else inactiveTextColor,
-        animationSpec = tween(durationMillis = 200),
-        label = "chipTextColor"
-    )
+    val targetTextColor = if (isSelected) {
+        if (AppTheme.isNothing) AppTheme.OnSelection else activeTextColor ?: if (drawSelectionBackground) Color.White else AppTheme.OnSelection
+    } else inactiveTextColor
+    val textColor = if (still) {
+        targetTextColor
+    } else {
+        animateColorAsState(
+            targetValue = targetTextColor,
+            animationSpec = tween(durationMillis = 200),
+            label = "chipTextColor"
+        ).value
+    }
 
     // Animazione scale al click per un effetto feedback vivo
-    val scale by animateFloatAsState(
-        targetValue = if (AppTheme.isNothing || AppTheme.reduceMotion) 1f else if (isPressed) 0.94f else if (isSelected) 1.02f else 1.0f,
+    val scale = if (AppTheme.isNothing || still) null else animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else if (isSelected) 1.02f else 1.0f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
         label = "chipScale"
     )
 
     // Elevazione / spessore bordo fluido
-    val borderWidth by animateDpAsState(
-        targetValue = if (isSelected) 1.5.dp else 1.dp,
-        animationSpec = tween(durationMillis = 180),
-        label = "chipBorderWidth"
-    )
+    val targetBorderWidth = if (isSelected) 1.5.dp else 1.dp
+    val borderWidth = if (drawSelectionBackground && !still) {
+        animateDpAsState(
+            targetValue = targetBorderWidth,
+            animationSpec = tween(durationMillis = 180),
+            label = "chipBorderWidth"
+        ).value
+    } else targetBorderWidth
 
+    val chipShape = RoundedCornerShape(AppTheme.SmallElementRadius)
     Box(
         modifier = modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(AppTheme.SmallElementRadius))
+            .then(
+                if (scale != null) Modifier.graphicsLayer {
+                    val s = scale.value
+                    scaleX = s
+                    scaleY = s
+                } else Modifier
+            )
+            .clip(chipShape)
             // Selezionata: riempimento sfumato del brand, come le tab segmentate. Non
             // selezionata: colore pieno animato (il gradiente non è animabile allo stesso modo).
             .then(
-                if (isSelected && drawSelectionBackground) Modifier.background(AppTheme.PrimaryGradient)
-                else Modifier.background(backgroundColor)
+                when {
+                    !drawSelectionBackground -> Modifier
+                    isSelected -> Modifier.background(AppTheme.PrimaryGradient)
+                    else -> Modifier.background(backgroundColor)
+                }
             )
-            .border(borderWidth, borderColor, RoundedCornerShape(AppTheme.SmallElementRadius))
+            .then(
+                if (drawSelectionBackground) Modifier.border(borderWidth, borderColor, chipShape)
+                else Modifier
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null, // Pulito, senza ripple squadrato

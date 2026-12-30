@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -30,11 +31,14 @@ internal fun CalendarConflictNotice(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(conflict.kind.label, color = AppTheme.TintAmberInk, style = MaterialTheme.typography.labelLarge)
-            if (includeDate) Text(
-                formatItalianDateWithWeekday(conflict.date),
-                color = AppTheme.TextMuted,
-                style = MaterialTheme.typography.bodySmall
-            )
+            if (includeDate) {
+                val formattedDate = remember(conflict.date) { formatItalianDateWithWeekday(conflict.date) }
+                Text(
+                    formattedDate,
+                    color = AppTheme.TextMuted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
             Text(
                 "${conflict.first.title} · ${conflict.second.title}",
                 color = AppTheme.TextDark,

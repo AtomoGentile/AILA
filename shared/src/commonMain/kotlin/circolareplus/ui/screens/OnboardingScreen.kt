@@ -43,7 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -234,13 +234,12 @@ fun OnboardingScreen(
 
     // Accumula lo scorrimento del dito e decide a fine gesto: una soglia sola, così un tocco
     // storto non fa cambiare pagina per sbaglio.
-    var dragAccumulated by remember { mutableStateOf(0f) }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(AppTheme.BackgroundLight)
             .pointerInput(Unit) {
+                var dragAccumulated = 0f
                 detectHorizontalDragGestures(
                     onDragEnd = {
                         if (!isAiStep && !aiBusy) {
@@ -678,15 +677,20 @@ private fun AiSetupStep(
         onClick = { choice = AiChoice.LOCAL }
     ) {
         // Legge modelsRevision perché è l'unico modo di rifare la composizione dopo il download.
-        val installed = modelsRevision.let { model != null && setup.isModelInstalled(model) }
+        val installed = remember(modelsRevision, model?.id) { model != null && setup.isModelInstalled(model) }
         val isSystemModel = model != null && model.approxSizeBytes == 0L
-        val shown = if (showAllModels) setup.localModels else listOfNotNull(model)
+        val shown = remember(showAllModels, setup.localModels, model) {
+            if (showAllModels) setup.localModels else listOfNotNull(model)
+        }
 
         shown.forEach { candidate ->
+            val candidateInstalled = remember(modelsRevision, candidate.id) {
+                setup.isModelInstalled(candidate)
+            }
             OnboardingModelRow(
                 model = candidate,
                 isSelected = candidate.id == model?.id,
-                isInstalled = setup.isModelInstalled(candidate),
+                isInstalled = candidateInstalled,
                 isRecommended = candidate.id == setup.localModels.firstOrNull()?.id,
                 fits = candidate.fitsComfortablyIn(setup.deviceRamMb),
                 onClick = {
@@ -838,13 +842,14 @@ private fun AiChoiceCard(
         animationSpec = ailaColorSpec(),
         label = "aiCardBorder"
     )
+    val animateSize = !AppTheme.liteEffects && !AppTheme.reduceMotion
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(background)
             .border(if (selected) 2.dp else 1.dp, borderColor, shape)
-            .animateContentSize(ailaMoveSpec(AilaDuration.Standard))
+            .then(if (animateSize) Modifier.animateContentSize(ailaMoveSpec(AilaDuration.Standard)) else Modifier)
             .padding(AppTheme.Space16)
     ) {
         Row(
@@ -1067,7 +1072,7 @@ private fun OnboardingIllustration(page: OnboardingPage, height: Dp = 250.dp) {
     // "Riduci movimento" del sistema: riquadro fermo (puntini, aloni e disco a meta' corsa). La
     // transizione infinita non viene proprio creata, cosi' non resta nessun ciclo a girare; se
     // l'impostazione cambia, Compose toglie o rimette il ramo e il ciclo si ferma o riparte.
-    val reduceMotion = AppTheme.reduceMotion
+    val reduceMotion = AppTheme.reduceMotion || AppTheme.liteEffects
     val orbit: State<Float>
     val breath: State<Float>
     val drift: State<Float>
@@ -1120,52 +1125,75 @@ private fun OnboardingIllustration(page: OnboardingPage, height: Dp = 250.dp) {
     val gradient1 = animateColorAsState(page.gradient[1], colorSpec, label = "gradient1")
     val gradient2 = animateColorAsState(page.gradient[2], colorSpec, label = "gradient2")
     val accent = animateColorAsState(page.accent, colorSpec, label = "accent")
+    val glowColors = AppTheme.OnGradientGlow
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(height)
             .clip(RoundedCornerShape(AppTheme.CardCornerRadius + 8.dp))
-            .drawBehind {
+            .drawWithCache {
                 val w = size.width
                 val h = size.height
-
-                drawRect(
-                    Brush.linearGradient(
-                        colors = listOf(gradient0.value, gradient1.value, gradient2.value),
-                        start = Offset.Zero,
-                        end = Offset(w, h)
-                    )
+                val bgBrush = Brush.linearGradient(
+                    colors = listOf(gradient0.value, gradient1.value, gradient2.value),
+                    start = Offset.Zero,
+                    end = Offset(w, h)
                 )
-                // Due aloni che si spostano lentamente: danno profondità al fondo, che altrimenti
-                // è una sfumatura ferma.
-                drawRect(
+                val accentColors = listOf(accent.value.copy(alpha = 0.34f), Color.Transparent)
+                val ringRadius = 76.dp.toPx()
+                val evenRadius = 3.5.dp.toPx()
+                val oddRadius = 2.dp.toPx()
+                val dotColors = Array(8) { i -> Color.White.copy(alpha = 0.25f + 0.45f * ((i % 3) / 2f)) }
+                val staticAccentBrush = if (reduceMotion) {
                     Brush.radialGradient(
-                        colors = listOf(accent.value.copy(alpha = 0.34f), Color.Transparent),
-                        center = Offset(w * (0.2f + drift.value * 0.5f), h * 0.4f),
+                        colors = accentColors,
+                        center = Offset(w * 0.45f, h * 0.4f),
                         radius = w * 0.75f
                     )
-                )
-                drawRect(
+                } else null
+                val staticGlowBrush = if (reduceMotion) {
                     Brush.radialGradient(
-                        colors = AppTheme.OnGradientGlow,
-                        center = Offset(w * (0.95f - drift.value * 0.6f), h * 0.95f),
+                        colors = glowColors,
+                        center = Offset(w * 0.65f, h * 0.95f),
                         radius = w * 0.65f
                     )
-                )
+                } else null
 
-                // Anello di otto puntini in orbita attorno al disco centrale.
-                val ringRadius = 76.dp.toPx()
-                repeat(8) { i ->
-                    val angle = (orbit.value + i * 45f) * PI.toFloat() / 180f
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.25f + 0.45f * ((i % 3) / 2f)),
-                        radius = (if (i % 2 == 0) 3.5.dp else 2.dp).toPx(),
-                        center = Offset(
-                            w / 2f + cos(angle) * ringRadius,
-                            h / 2f + sin(angle) * ringRadius
+                onDrawBehind {
+                    drawRect(bgBrush)
+                    // Due aloni che si spostano lentamente: danno profondità al fondo, che altrimenti
+                    // è una sfumatura ferma.
+                    drawRect(
+                        staticAccentBrush ?: Brush.radialGradient(
+                            colors = accentColors,
+                            center = Offset(w * (0.2f + drift.value * 0.5f), h * 0.4f),
+                            radius = w * 0.75f
                         )
                     )
+                    drawRect(
+                        staticGlowBrush ?: Brush.radialGradient(
+                            colors = glowColors,
+                            center = Offset(w * (0.95f - drift.value * 0.6f), h * 0.95f),
+                            radius = w * 0.65f
+                        )
+                    )
+
+                    // Anello di otto puntini in orbita attorno al disco centrale.
+                    val orbitDeg = orbit.value
+                    val cx = w / 2f
+                    val cy = h / 2f
+                    repeat(8) { i ->
+                        val angle = (orbitDeg + i * 45f) * PI.toFloat() / 180f
+                        drawCircle(
+                            color = dotColors[i],
+                            radius = if (i % 2 == 0) evenRadius else oddRadius,
+                            center = Offset(
+                                cx + cos(angle) * ringRadius,
+                                cy + sin(angle) * ringRadius
+                            )
+                        )
+                    }
                 }
             },
         contentAlignment = Alignment.Center

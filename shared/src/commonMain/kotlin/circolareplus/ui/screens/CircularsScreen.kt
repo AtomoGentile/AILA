@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -130,11 +131,11 @@ fun CircularsScreen(
                     classification = classification,
                     isAnalyzing = circ.number in analyzingSet,
                     onClick = { onSelectCircular(circ) },
-                    modifier = Modifier.ailaAppear(index).then(
+                    modifier = Modifier.then(
                         if (circ.number == selectedNumber) Modifier.border(
                             2.dp,
                             AppTheme.PrimaryBlue,
-                            androidx.compose.foundation.shape.RoundedCornerShape(AppTheme.CardCornerRadius)
+                            CIRCULAR_SELECTED_SHAPE
                         ) else Modifier
                     )
                 )
@@ -273,6 +274,8 @@ fun CircularListItem(
 }
 
 
+private val CIRCULAR_SELECTED_SHAPE = RoundedCornerShape(AppTheme.CardCornerRadius)
+
 /**
  * Indicatore compatto a rotazione lineare: evita la cadenza a scatti percepibile
  * con il CircularProgressIndicator indeterminato nelle dimensioni molto piccole.
@@ -282,6 +285,10 @@ private fun SmoothAnalysisSpinner(
     color: Color,
     modifier: Modifier = Modifier
 ) {
+    if (AppTheme.reduceMotion || AppTheme.liteEffects) {
+        AilaDot(color = color, modifier = modifier)
+        return
+    }
     val transition = rememberInfiniteTransition(label = "analysis-spinner")
     val startAngle = transition.animateFloat(
         initialValue = 0f,
@@ -293,14 +300,18 @@ private fun SmoothAnalysisSpinner(
         label = "analysis-spinner-angle"
     )
 
-    Canvas(modifier = modifier) {
-        val strokeWidth = 2.dp.toPx()
-        drawArc(
-            color = color,
-            startAngle = startAngle.value,
-            sweepAngle = 270f,
-            useCenter = false,
-            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-        )
-    }
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+            onDrawBehind {
+                drawArc(
+                    color = color,
+                    startAngle = startAngle.value,
+                    sweepAngle = 270f,
+                    useCenter = false,
+                    style = stroke
+                )
+            }
+        }
+    )
 }

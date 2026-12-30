@@ -20,6 +20,13 @@ expect fun isAndroid(): Boolean
 expect fun isWeb(): Boolean
 
 /**
+ * Vero sui dispositivi con risorse limitate (Android low-RAM / pre-Android 12 / <= 4 core,
+ * iOS in Risparmio Energetico o <= 3.5 GB di RAM, e PWA). Usato da AppTheme.liteEffects quando
+ * l'utente non ha forzato una scelta manuale nelle Impostazioni.
+ */
+expect fun isLowEndDevice(): Boolean
+
+/**
  * Raggio degli angoli arrotondati dello schermo del telefono (0 se lo schermo e' squadrato o non
  * si riesce a saperlo). Serve alle superfici che arrivano fino al bordo in alto (il pannello della
  * Home in Liquid Glass): con gli angoli squadrati il loro bordo di luce finiva sotto la curva

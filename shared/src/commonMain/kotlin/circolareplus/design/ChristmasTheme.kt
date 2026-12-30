@@ -1,6 +1,7 @@
 package circolareplus.design
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -10,6 +11,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -210,11 +212,10 @@ private fun buildSnowflakes(count: Int): List<SnowflakeState> = List(count) { i 
 @Composable
 fun ChristmasSnowfallOverlay(modifier: Modifier = Modifier) {
     val staticMode = AppTheme.reduceMotion
-    val lite = AppTheme.liteEffects
     val count = when {
-        staticMode -> 24
-        lite -> 32
-        else -> 62
+        staticMode -> 16
+        AppTheme.liteEffects -> 16
+        else -> 24
     }
     val flakes = remember(count) { buildSnowflakes(count) }
     val dark = AppTheme.isDarkMode
@@ -228,10 +229,11 @@ fun ChristmasSnowfallOverlay(modifier: Modifier = Modifier) {
             var lastNanos = 0L
             while (true) {
                 withFrameNanos { frameNanos ->
+                    if (lastNanos != 0L && frameNanos - lastNanos < 33_000_000L) return@withFrameNanos
                     val dt = if (lastNanos == 0L) {
                         0f
                     } else {
-                        ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
                     }
                     lastNanos = frameNanos
                     if (dt > 0f) {
@@ -280,6 +282,7 @@ fun ChristmasSnowfallOverlay(modifier: Modifier = Modifier) {
         // Lettura nello snapshot della fase di disegno: ridisegna il solo Canvas senza ricomporre l'albero UI.
         val t = frameTick.floatValue
         val snowBase = if (dark) ChristmasPalette.SnowLight else ChristmasPalette.SnowSoft
+        val minStroke = 1.2.dp.toPx()
 
         for (i in flakes.indices) {
             val f = flakes[i]
@@ -291,150 +294,44 @@ fun ChristmasSnowfallOverlay(modifier: Modifier = Modifier) {
             val radius = f.radiusDp.dp.toPx() * (if (f.kind == SnowflakeKind.DISTANT_SPECK) 1f else 0.95f + 0.05f * aspectAdjust)
             val alpha = if (dark) f.alpha * 0.85f else f.alpha * 0.95f
             val color = snowBase.copy(alpha = alpha)
-            val shadowColor = if (!dark && !lite && f.kind != SnowflakeKind.DISTANT_SPECK) {
-                ChristmasPalette.SnowShadowLight.copy(alpha = alpha * 0.20f)
-            } else {
-                null
-            }
-            val center = Offset(x, y)
 
-            when (f.kind) {
-                SnowflakeKind.DENDRITIC -> {
-                    if (shadowColor != null) {
-                        drawDendriticSnowflake(Offset(x + 0.7f, y + 0.9f), radius, f.rotationRad, shadowColor)
-                    }
-                    drawDendriticSnowflake(center, radius, f.rotationRad, color)
-                }
-                SnowflakeKind.STAR -> {
-                    if (shadowColor != null) {
-                        drawStarSnowflake(Offset(x + 0.6f, y + 0.8f), radius, f.rotationRad, shadowColor)
-                    }
-                    drawStarSnowflake(center, radius, f.rotationRad, color)
-                }
-                SnowflakeKind.FEATHER -> {
-                    if (shadowColor != null) {
-                        drawFeatherSnowflake(Offset(x + 0.5f, y + 0.7f), radius, f.rotationRad, shadowColor)
-                    }
-                    drawFeatherSnowflake(center, radius, f.rotationRad, color)
-                }
-                SnowflakeKind.DISTANT_SPECK -> {
-                    drawCircle(color = color, radius = radius, center = center)
-                }
+            if (f.kind == SnowflakeKind.DISTANT_SPECK) {
+                drawCircle(color = color, radius = radius, center = Offset(x, y))
+            } else {
+                drawSimpleSnowflake(Offset(x, y), radius, f.rotationRad, color, minStroke)
             }
         }
     }
 }
 
-/** Fiocco di neve dendritico classico a 6 rami con doppia coppia di ramificazioni a V e cuore centrale. */
-private fun DrawScope.drawDendriticSnowflake(
+private val SnowflakeArmStep = (PI / 3.0).toFloat()
+
+/** Fiocco leggero a 6 raggi senza passaggi ombra duplicati. */
+private fun DrawScope.drawSimpleSnowflake(
     center: Offset,
     radius: Float,
     rotationRad: Float,
-    color: Color
+    color: Color,
+    minStroke: Float
 ) {
-    val mainStroke = (radius * 0.16f).coerceAtLeast(1.2.dp.toPx())
-    val branchStroke = (radius * 0.12f).coerceAtLeast(1.0.dp.toPx())
-    val armStep = (PI / 3.0).toFloat()
-    val branchAngle = (PI / 3.6).toFloat() // ~50°
-
+    val stroke = (radius * 0.22f).coerceAtLeast(minStroke)
     for (i in 0 until 6) {
-        val a = rotationRad + i * armStep
-        val ca = cos(a)
-        val sa = sin(a)
-
-        // Ramo principale
-        val tip = Offset(center.x + ca * radius, center.y + sa * radius)
-        drawLine(color = color, start = center, end = tip, strokeWidth = mainStroke, cap = StrokeCap.Round)
-
-        // Ramificazione interna (~46% del raggio)
-        val innerOrigin = Offset(center.x + ca * radius * 0.46f, center.y + sa * radius * 0.46f)
-        val innerLen = radius * 0.34f
-        drawBranchPair(innerOrigin, a, branchAngle, innerLen, branchStroke, color)
-
-        // Ramificazione esterna (~74% del raggio)
-        val outerOrigin = Offset(center.x + ca * radius * 0.74f, center.y + sa * radius * 0.74f)
-        val outerLen = radius * 0.24f
-        drawBranchPair(outerOrigin, a, branchAngle, outerLen, branchStroke, color)
+        val a = rotationRad + i * SnowflakeArmStep
+        drawLine(
+            color = color,
+            start = center,
+            end = Offset(center.x + cos(a) * radius, center.y + sin(a) * radius),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
     }
-
-    // Piccolo nucleo centrale compatto per dare spessore al fiocco
-    drawCircle(color = color, radius = (radius * 0.16f).coerceAtLeast(1.2.dp.toPx()), center = center)
 }
 
-/** Cristallo stellare a 6 punte principali con 6 punte secondarie corte e chevron verso l'esterno. */
-private fun DrawScope.drawStarSnowflake(
-    center: Offset,
-    radius: Float,
-    rotationRad: Float,
-    color: Color
-) {
-    val mainStroke = (radius * 0.17f).coerceAtLeast(1.2.dp.toPx())
-    val branchStroke = (radius * 0.13f).coerceAtLeast(1.0.dp.toPx())
-    val armStep = (PI / 3.0).toFloat()
-    val halfStep = armStep * 0.5f
-    val branchAngle = (PI / 3.4).toFloat()
-
-    for (i in 0 until 6) {
-        val a = rotationRad + i * armStep
-        val ca = cos(a)
-        val sa = sin(a)
-
-        val tip = Offset(center.x + ca * radius, center.y + sa * radius)
-        drawLine(color = color, start = center, end = tip, strokeWidth = mainStroke, cap = StrokeCap.Round)
-
-        val chevOrigin = Offset(center.x + ca * radius * 0.58f, center.y + sa * radius * 0.58f)
-        drawBranchPair(chevOrigin, a, branchAngle, radius * 0.28f, branchStroke, color)
-
-        // Punta secondaria sfalsata
-        val sa2 = a + halfStep
-        val secTip = Offset(center.x + cos(sa2) * radius * 0.42f, center.y + sin(sa2) * radius * 0.42f)
-        drawLine(color = color, start = center, end = secTip, strokeWidth = branchStroke, cap = StrokeCap.Round)
-    }
-    drawCircle(color = color, radius = (radius * 0.14f).coerceAtLeast(1.0.dp.toPx()), center = center)
-}
-
-/** Fiocco morbido piumato a 6 braccia spesse, molto leggibile anche a piccole dimensioni. */
-private fun DrawScope.drawFeatherSnowflake(
-    center: Offset,
-    radius: Float,
-    rotationRad: Float,
-    color: Color
-) {
-    val stroke = (radius * 0.28f).coerceAtLeast(1.4.dp.toPx())
-    val armStep = (PI / 3.0).toFloat()
-    for (i in 0 until 6) {
-        val a = rotationRad + i * armStep
-        val end = Offset(center.x + cos(a) * radius * 0.88f, center.y + sin(a) * radius * 0.88f)
-        drawLine(color = color, start = center, end = end, strokeWidth = stroke, cap = StrokeCap.Round)
-    }
-    drawCircle(color = color, radius = radius * 0.28f, center = center)
-}
-
-private fun DrawScope.drawBranchPair(
-    origin: Offset,
-    armAngle: Float,
-    branchAngle: Float,
-    length: Float,
-    strokeWidth: Float,
-    color: Color
-) {
-    val leftAngle = armAngle - branchAngle
-    val rightAngle = armAngle + branchAngle
-    drawLine(
-        color = color,
-        start = origin,
-        end = Offset(origin.x + cos(leftAngle) * length, origin.y + sin(leftAngle) * length),
-        strokeWidth = strokeWidth,
-        cap = StrokeCap.Round
-    )
-    drawLine(
-        color = color,
-        start = origin,
-        end = Offset(origin.x + cos(rightAngle) * length, origin.y + sin(rightAngle) * length),
-        strokeWidth = strokeWidth,
-        cap = StrokeCap.Round
-    )
-}
+private val GarlandBulbColors = listOf(
+    ChristmasPalette.FairyGold,
+    ChristmasPalette.FairyRed,
+    ChristmasPalette.FairyGreen
+)
 
 /**
  * Ghirlanda luminosa di luci natalizie lungo il bordo superiore del pannello Home.
@@ -444,63 +341,75 @@ private fun DrawScope.drawBranchPair(
 fun ChristmasGarlandDecoration(modifier: Modifier = Modifier) {
     val staticMode = AppTheme.reduceMotion
 
-    Canvas(modifier = modifier.fillMaxWidth().height(26.dp)) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
+    Spacer(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val segments = 3
+                val sag = h * 0.58f
+                val topY = h * 0.16f
+                val wireStroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                val wireColor = ChristmasPalette.WireColor.copy(alpha = 0.85f)
+                val haloRadius = 7.5.dp.toPx()
+                val bulbRadius = 3.2.dp.toPx()
+                val socketRadius = 1.4.dp.toPx()
+                val bulbDrop = 3.dp.toPx()
 
-        val t = if (staticMode) 0f else ChristmasClock.timeSeconds.floatValue
+                val wirePath = Path().apply {
+                    if (w > 0f && h > 0f) {
+                        moveTo(0f, topY)
+                        val segW = w / segments
+                        for (i in 0 until segments) {
+                            val startX = i * segW
+                            quadraticTo(
+                                startX + segW * 0.5f, sag,
+                                startX + segW, topY
+                            )
+                        }
+                    }
+                }
+                val bulbs = 12
+                val bulbSockets = Array(bulbs - 1) { idx ->
+                    val i = idx + 1
+                    val frac = i.toFloat() / bulbs.toFloat()
+                    val x = w * frac
+                    val localT = (frac * segments) % 1f
+                    val y = topY + (sag - topY) * (2f * localT * (1f - localT)) * 1.15f
+                    Offset(x, y)
+                }
 
-        // Filo verde pino ondulato a festone.
-        val wirePath = Path()
-        val sag = h * 0.58f
-        wirePath.moveTo(0f, h * 0.16f)
-        val segments = 3
-        val segW = w / segments
-        for (i in 0 until segments) {
-            val startX = i * segW
-            wirePath.quadraticTo(
-                startX + segW * 0.5f, sag,
-                startX + segW, h * 0.16f
-            )
-        }
-        drawPath(
-            path = wirePath,
-            color = ChristmasPalette.WireColor.copy(alpha = 0.85f),
-            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-        )
-
-        // Lampadine colorate (oro, rosso, verde) con scintillio sinusoidale continuo.
-        val bulbs = 12
-        val colors = listOf(ChristmasPalette.FairyGold, ChristmasPalette.FairyRed, ChristmasPalette.FairyGreen)
-        for (i in 1 until bulbs) {
-            val frac = i.toFloat() / bulbs.toFloat()
-            val x = w * frac
-            val localT = (frac * segments) % 1f
-            val y = h * 0.16f + (sag - h * 0.16f) * (2f * localT * (1f - localT)) * 1.15f
-            val bulbColor = colors[i % colors.size]
-            val pulse = if (staticMode) 0.85f else 0.62f + 0.38f * (0.5f + 0.5f * sin(t * 2.1f + i * 1.3f))
-
-            // Alone luminoso
-            drawCircle(
-                color = bulbColor.copy(alpha = 0.28f * pulse),
-                radius = 7.5.dp.toPx(),
-                center = Offset(x, y + 3.dp.toPx())
-            )
-            // Corpo lampadina
-            drawCircle(
-                color = bulbColor.copy(alpha = 0.95f),
-                radius = 3.2.dp.toPx(),
-                center = Offset(x, y + 3.dp.toPx())
-            )
-            // Piccolo attacco
-            drawCircle(
-                color = ChristmasPalette.WireColor,
-                radius = 1.4.dp.toPx(),
-                center = Offset(x, y)
-            )
-        }
-    }
+                onDrawBehind {
+                    if (w <= 0f || h <= 0f) return@onDrawBehind
+                    val t = if (staticMode) 0f else ChristmasClock.timeSeconds.floatValue
+                    drawPath(path = wirePath, color = wireColor, style = wireStroke)
+                    for (idx in bulbSockets.indices) {
+                        val i = idx + 1
+                        val socket = bulbSockets[idx]
+                        val bulbCenter = Offset(socket.x, socket.y + bulbDrop)
+                        val bulbColor = GarlandBulbColors[i % GarlandBulbColors.size]
+                        val pulse = if (staticMode) 0.85f else 0.62f + 0.38f * (0.5f + 0.5f * sin(t * 2.1f + i * 1.3f))
+                        drawCircle(
+                            color = bulbColor.copy(alpha = 0.28f * pulse),
+                            radius = haloRadius,
+                            center = bulbCenter
+                        )
+                        drawCircle(
+                            color = bulbColor.copy(alpha = 0.95f),
+                            radius = bulbRadius,
+                            center = bulbCenter
+                        )
+                        drawCircle(
+                            color = ChristmasPalette.WireColor,
+                            radius = socketRadius,
+                            center = socket
+                        )
+                    }
+                }
+            }
+    )
 }
 
 /** Piccolo alberello di Natale vettoriale decorato, da mostrare vicino al saluto nella Home. */

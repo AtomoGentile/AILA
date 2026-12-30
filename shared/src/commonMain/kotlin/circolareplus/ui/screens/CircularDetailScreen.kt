@@ -109,18 +109,20 @@ fun CircularDetailScreen(
     var isRenderingPdf by remember(circular.number) { mutableStateOf(onLoadPdfBytes != null) }
     var pdfError by remember(circular.number) { mutableStateOf<String?>(null) }
 
+    val liteEffects = AppTheme.liteEffects
     LaunchedEffect(circular.number) {
         val loader = onLoadPdfBytes ?: return@LaunchedEffect
         isRenderingPdf = true
         pdfError = null
         sections = emptyList()
         var receivedAny = false
+        val targetWidth = if (liteEffects) 1000 else 1240
 
         suspend fun renderInto(label: String?, bytes: ByteArray) {
             // La prima pagina disegnata sparisce dallo spinner e appare subito: non si aspettano
             // piu' tutte le pagine prima di mostrarne una, che per un documento lungo voleva dire
             // uno spinner fermo per parecchi secondi.
-            renderPdfPages(bytes).collect { page ->
+            renderPdfPages(bytes, targetWidthPx = targetWidth).collect { page ->
                 if (!receivedAny) {
                     receivedAny = true
                     isRenderingPdf = false
@@ -131,6 +133,7 @@ fun CircularDetailScreen(
                 } else {
                     sections + DocumentSection(label, listOf(page))
                 }
+                if (liteEffects) kotlinx.coroutines.delay(16)
             }
         }
 
@@ -163,6 +166,20 @@ fun CircularDetailScreen(
         }
     }
 
+    val deadlines = classification?.detectedDeadlines.orEmpty()
+    val existingByDeadlineKey = remember(deadlines, calendarEvents) {
+        if (deadlines.isEmpty()) emptyMap()
+        else deadlines.associate { d ->
+            (d.dueDate + "|" + d.title) to CalendarDuplicates.findExisting(d, calendarEvents)
+        }
+    }
+    val allInCalendar = remember(deadlines, existingByDeadlineKey) {
+        deadlines.isNotEmpty() && deadlines.all { existingByDeadlineKey[it.dueDate + "|" + it.title] != null }
+    }
+    val externalAttachments = remember(circular.attachments) {
+        circular.attachments.filter { !it.isPdf }
+    }
+
     // Pallino con la tinta, testo con l'inchiostro leggibile (vedi AppTheme.Badge*Ink).
     val (badgeColor, badgeInk, badgeText) = when (classification?.badge) {
         CircularRelevanceBadge.RELEVANT -> Triple(AppTheme.BadgeRelevantGreen, AppTheme.BadgeRelevantInk, "Ti riguarda")
@@ -189,7 +206,7 @@ fun CircularDetailScreen(
         )
 
         val infoItems: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
-            item {
+            item(key = "header-badge", contentType = "badge") {
                 Row(
                     modifier = Modifier.fillMaxWidth().ailaAppear(0),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -208,7 +225,7 @@ fun CircularDetailScreen(
                 }
             }
 
-            item {
+            item(key = "header-title", contentType = "title") {
                 Text(
                     text = circular.title,
                     style = MaterialTheme.typography.titleLarge,
@@ -218,7 +235,7 @@ fun CircularDetailScreen(
             }
 
             // --- Analisi di AILA Assistant ---------------------------------------------------------------
-            if (aiEnabled) item {
+            if (aiEnabled) item(key = "ai-analysis", contentType = "analysis") {
                 AilaCard(containerColor = AppTheme.TintSlate, modifier = Modifier.ailaAppear(2)) {
                     Column(modifier = Modifier.padding(AppTheme.Space16)) {
                         Row(
@@ -291,12 +308,8 @@ fun CircularDetailScreen(
                         }
 
                         // --- Scadenze riconosciute ---------------------------------------
-                        val deadlines = classification?.detectedDeadlines.orEmpty()
                         if (deadlines.isNotEmpty() && onCreateCalendarEvent != null) {
                             Spacer(modifier = Modifier.height(AppTheme.Space16))
-                            val allInCalendar = deadlines.all {
-                                CalendarDuplicates.findExisting(it, calendarEvents) != null
-                            }
                             Text(
                                 text = when {
                                     allInCalendar && deadlines.size == 1 -> "Scadenza gia' in calendario"
@@ -314,7 +327,7 @@ fun CircularDetailScreen(
                                     deadline = deadline,
                                     outcome = actionOutcomes[key],
                                     isAdding = actionInFlight == key,
-                                    existingEvent = CalendarDuplicates.findExisting(deadline, calendarEvents),
+                                    existingEvent = existingByDeadlineKey[key],
                                     onAdd = {
                                         if (actionInFlight == null && actionOutcomes[key] == null) {
                                             actionInFlight = key
@@ -337,9 +350,8 @@ fun CircularDetailScreen(
             // verso un'altra pagina del sito, es. "Allegati" → pagina informazioni famiglie):
             // gli allegati PDF sono già renderizzati in coda al documento qui sotto, un secondo
             // link alla stessa cosa sarebbe ridondante.
-            val externalAttachments = circular.attachments.filter { !it.isPdf }
             if (externalAttachments.isNotEmpty()) {
-                item {
+                item(key = "attachments-header", contentType = "section-header") {
                     Text(
                         text = if (externalAttachments.size == 1) "Allegato" else "Allegati",
                         style = MaterialTheme.typography.titleMedium,
@@ -347,9 +359,12 @@ fun CircularDetailScreen(
                         modifier = Modifier.padding(top = AppTheme.Space8)
                     )
                 }
-                itemsIndexed(externalAttachments) { index, attachment ->
+                itemsIndexed(
+                    externalAttachments,
+                    key = { index, attachment -> "att-$index-${attachment.downloadUrl}" },
+                    contentType = { _, _ -> "attachment" }
+                ) { _, attachment ->
                     AilaCard(
-                        modifier = Modifier.ailaAppear(index),
                         onClick = { onOpenAttachmentClick(attachment) }
                     ) {
                         Row(
@@ -378,7 +393,7 @@ fun CircularDetailScreen(
             // Include le pagine di eventuali allegati PDF, disegnate in coda alle pagine del
             // documento principale (vedi [DocumentSection] e la funzione renderInto sopra).
             val totalPages = sections.sumOf { it.pages.size }
-            item {
+            item(key = "document-header", contentType = "section-header") {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = AppTheme.Space8),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -401,7 +416,7 @@ fun CircularDetailScreen(
             }
 
             if (isRenderingPdf) {
-                item {
+                item(key = "pdf-loading", contentType = "pdf-loading") {
                     AilaCard {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(vertical = AppTheme.Space48),
@@ -423,7 +438,7 @@ fun CircularDetailScreen(
                     // Intestazione solo per gli allegati (label non nulla): il documento
                     // principale non ne ha bisogno, è già introdotto dal titolo "Documento".
                     if (section.label != null) {
-                        item {
+                        item(key = "pdf-section-$sectionIndex", contentType = "section-header") {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(top = AppTheme.Space8),
                                 verticalAlignment = Alignment.CenterVertically
@@ -438,8 +453,12 @@ fun CircularDetailScreen(
                             }
                         }
                     }
-                    itemsIndexed(section.pages) { index, page ->
-                        AilaCard(modifier = Modifier.ailaAppear(sectionIndex + index)) {
+                    itemsIndexed(
+                        section.pages,
+                        key = { index, _ -> "pdf-$sectionIndex-page-$index" },
+                        contentType = { _, _ -> "pdf-page" }
+                    ) { index, page ->
+                        AilaCard {
                             Column {
                                 Image(
                                     bitmap = page,
@@ -468,7 +487,7 @@ fun CircularDetailScreen(
                     }
                 }
             } else {
-                item {
+                item(key = "pdf-error", contentType = "pdf-error") {
                     // Nessuna anteprima: PDF protetto da password o corrotto (su entrambe le piattaforme).
                     AilaCard {
                         Column(

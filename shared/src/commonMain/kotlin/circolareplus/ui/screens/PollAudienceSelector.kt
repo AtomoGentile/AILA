@@ -10,8 +10,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import circolareplus.data.AppContainer
-import circolareplus.design.AnimatedFilterChip
 import circolareplus.design.AppTheme
 import circolareplus.design.ailaTextTouchTarget
 import circolareplus.domain.model.User
@@ -76,7 +76,7 @@ fun PollAudienceSelector(
             }
         )
         if (!isEveryone) {
-            val selected = selectedIds.orEmpty()
+            val selected = remember(selectedIds) { selectedIds.orEmpty().toSet() }
             Spacer(modifier = Modifier.height(AppTheme.Space12))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -123,12 +123,15 @@ fun PollAudienceSelector(
                 ) {
                     candidates.forEach { candidate ->
                         val isSelected = candidate.id in selected
-                        AnimatedFilterChip(
-                            label = "${candidate.firstName} ${candidate.lastName}".trim(),
-                            isSelected = isSelected,
+                        FilterChip(
+                            selected = isSelected,
                             onClick = {
-                                onSelectionChange(if (isSelected) selected - candidate.id else selected + candidate.id)
-                            }
+                                onSelectionChange(
+                                    if (isSelected) (selected - candidate.id).toList()
+                                    else (selected + candidate.id).toList()
+                                )
+                            },
+                            label = { Text("${candidate.firstName} ${candidate.lastName}".trim()) }
                         )
                     }
                 }

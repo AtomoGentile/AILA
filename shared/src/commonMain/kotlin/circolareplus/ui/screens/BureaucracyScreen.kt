@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.selection.toggleable
@@ -256,7 +258,20 @@ internal fun BureaucracyScreen(
     )
 
     val gutter = if (AppTheme.isNothing) NothingSpacing.Edge else AppTheme.Space16
-    val shown = feed?.practices.orEmpty().filter { (it.archivedAt != null) == archived }
+    val shown = remember(feed, archived) {
+        feed?.practices.orEmpty().filter { (it.archivedAt != null) == archived }
+    }
+    val rosterForSummary = deliveries
+    val deliveredCount = remember(rosterForSummary) { rosterForSummary?.count { it.received } ?: 0 }
+    val pendingCount = (rosterForSummary?.size ?: 0) - deliveredCount
+    val filteredRoster = remember(rosterForSummary, deliveryFilter) {
+        val r = rosterForSummary ?: return@remember emptyList()
+        when (deliveryFilter) {
+            1 -> r.filter { !it.received }
+            2 -> r.filter { it.received }
+            else -> r
+        }
+    }
     Column(
         Modifier.fillMaxSize()
             .background(AppTheme.BackgroundLight)
@@ -331,13 +346,6 @@ internal fun BureaucracyScreen(
                         }
                         val roster = deliveries
                         if (canManage && roster != null) {
-                            val deliveredCount = roster.count { it.received }
-                            val pendingCount = roster.size - deliveredCount
-                            val filteredRoster = when (deliveryFilter) {
-                                1 -> roster.filter { !it.received }
-                                2 -> roster.filter { it.received }
-                                else -> roster
-                            }
                             item(key = "deliveries_summary") {
                                 DeliveryProgressCard(
                                     delivered = deliveredCount,
@@ -368,25 +376,22 @@ internal fun BureaucracyScreen(
                                     )
                                 }
                             } else {
-                                item(key = "deliveries_list") {
+                                itemsIndexed(
+                                    filteredRoster,
+                                    key = { _, p -> p.studentId },
+                                    contentType = { _, _ -> "delivery-student" }
+                                ) { index, person ->
                                     AilaCard {
-                                        Column(Modifier.fillMaxWidth()) {
-                                            filteredRoster.forEachIndexed { index, person ->
-                                                if (index > 0) {
-                                                    HorizontalDivider(
-                                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                                        color = AppTheme.Hairline
-                                                    )
-                                                }
-                                                DeliveryStudentRow(
-                                                    person = person,
-                                                    canEdit = canEdit,
-                                                    onToggle = { received ->
-                                                        toggleDelivery(practice.id, person.studentId, received)
-                                                    }
-                                                )
+                                        DeliveryStudentRow(
+                                            person = person,
+                                            canEdit = canEdit,
+                                            onToggle = { received ->
+                                                toggleDelivery(practice.id, person.studentId, received)
                                             }
-                                        }
+                                        )
+                                    }
+                                    if (index < filteredRoster.lastIndex) {
+                                        Spacer(Modifier.height(0.dp))
                                     }
                                 }
                             }
@@ -970,7 +975,9 @@ private fun DeliveryProgressCard(
     canEdit: Boolean
 ) {
     val progressTarget = if (total > 0) delivered.toFloat() / total.toFloat() else 0f
-    val animatedProgress by animateFloatAsState(targetValue = progressTarget, label = "deliveryProgress")
+    val lite = AppTheme.liteEffects || AppTheme.reduceMotion
+    val animatedProgress = if (lite) rememberUpdatedState(progressTarget)
+    else animateFloatAsState(targetValue = progressTarget, label = "deliveryProgress")
     val pct = if (total > 0) (delivered * 100) / total else 0
     val pending = (total - delivered).coerceAtLeast(0)
     val allDone = total > 0 && delivered == total
@@ -1019,8 +1026,11 @@ private fun DeliveryProgressCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(animatedProgress.coerceIn(0f, 1f))
-                        .fillMaxHeight()
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                            scaleX = animatedProgress.value.coerceIn(0f, 1f)
+                        }
                         .clip(RoundedCornerShape(999.dp))
                         .background(accentInk)
                 )
@@ -1060,6 +1070,8 @@ private fun DeliveryProgressCard(
     }
 }
 
+private val BUREAUCRACY_WS_REGEX = Regex("\\s+")
+
 @Composable
 private fun DeliveryStudentRow(
     person: BureaucracyDeliveryDto,
@@ -1067,24 +1079,17 @@ private fun DeliveryStudentRow(
     onToggle: (Boolean) -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val avatarBg by animateColorAsState(
-        targetValue = if (person.received) AppTheme.TintGreen else AppTheme.BackgroundLight,
-        label = "avatarBg"
-    )
-    val avatarInk by animateColorAsState(
-        targetValue = if (person.received) AppTheme.TintGreenInk else AppTheme.TextMuted,
-        label = "avatarInk"
-    )
-    val checkBg by animateColorAsState(
-        targetValue = if (person.received) AppTheme.TintGreenInk else Color.Transparent,
-        label = "checkBg"
-    )
-    val checkBorder by animateColorAsState(
-        targetValue = if (person.received) AppTheme.TintGreenInk else AppTheme.TextFaint,
-        label = "checkBorder"
-    )
+    val lite = AppTheme.liteEffects || AppTheme.reduceMotion
+    val targetAvatarBg = if (person.received) AppTheme.TintGreen else AppTheme.BackgroundLight
+    val targetAvatarInk = if (person.received) AppTheme.TintGreenInk else AppTheme.TextMuted
+    val targetCheckBg = if (person.received) AppTheme.TintGreenInk else Color.Transparent
+    val targetCheckBorder = if (person.received) AppTheme.TintGreenInk else AppTheme.TextFaint
+    val avatarBg = if (lite) targetAvatarBg else animateColorAsState(targetValue = targetAvatarBg, label = "avatarBg").value
+    val avatarInk = if (lite) targetAvatarInk else animateColorAsState(targetValue = targetAvatarInk, label = "avatarInk").value
+    val checkBg = if (lite) targetCheckBg else animateColorAsState(targetValue = targetCheckBg, label = "checkBg").value
+    val checkBorder = if (lite) targetCheckBorder else animateColorAsState(targetValue = targetCheckBorder, label = "checkBorder").value
     val initials = remember(person.name) {
-        person.name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        person.name.trim().split(BUREAUCRACY_WS_REGEX).filter { it.isNotEmpty() }
             .take(2).joinToString("") { it.first().uppercaseChar().toString() }
             .ifEmpty { "?" }
     }
