@@ -10,7 +10,7 @@ actual fun isWeb(): Boolean = false
 
 actual fun isLowEndDevice(): Boolean {
     val info = platform.Foundation.NSProcessInfo.processInfo
-    return info.lowPowerModeEnabled || info.physicalMemory <= 3_500_000_000UL
+    return ((info.valueForKey("lowPowerModeEnabled") as? platform.Foundation.NSNumber)?.boolValue ?: false) || info.physicalMemory <= 3_500_000_000UL
 }
 
 // iOS non espone il raggio in un'API pubblica: "_displayCornerRadius" di UIScreen e' la chiave
