@@ -614,13 +614,7 @@ fun SeatMapSimulationScreen(
                                         color = AppTheme.PrimaryBlue
                                     )
                                 }
-                                // Lightweight determinate bar avoids infinite wavy animation during CPU-bound simulation.
-                                LinearProgressIndicator(
-                                    progress = { progress },
-                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                                    color = AppTheme.PrimaryBlue,
-                                    trackColor = AppTheme.TintSlate
-                                )
+                                circolareplus.design.AilaProgressBar(progress = progress, color = AppTheme.PrimaryBlue)
                                 AilaSecondaryButton(
                                     text = "Annulla simulazione",
                                     onClick = { simulationJob?.cancel() },

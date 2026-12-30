@@ -107,11 +107,7 @@ fun AcaContextOverlay(
     val composerExpansion=maxOf(expansion,dragProgress)
     val dark = AppTheme.isDarkMode
     val shape = RoundedCornerShape(28.dp)
-    val composerRadius = if (AppTheme.liteEffects) {
-        if (expanded) 28.dp else 48.dp
-    } else {
-        48.dp - 20.dp * composerExpansion
-    }
+    val composerRadius = 48.dp - 20.dp * composerExpansion
     val composerShape = remember(composerRadius) { RoundedCornerShape(composerRadius) }
     // Opaque ink surfaces keep text from the page underneath out of the controls.
     val surface = if(AppTheme.isNothing) listOf(AppTheme.SurfaceWhite,AppTheme.SurfaceWhite) else if(dark) listOf(Color(0xFF08090E), Color(0xFF0B0C13), Color(0xFF161827))
@@ -127,7 +123,7 @@ fun AcaContextOverlay(
         tween(if (AppTheme.reduceMotion) 80 else if (rainbowActive) 260 else 1400, easing = LinearOutSlowInEasing),
         label = "aca contextual rainbow"
     )
-    val rainbowTravel = if (AppTheme.reduceMotion || AppTheme.liteEffects || rainbowAlpha <= 0f) null else rememberInfiniteTransition(label = "aca contextual rainbow travel")
+    val rainbowTravel = if (AppTheme.reduceMotion || rainbowAlpha <= 0f) null else rememberInfiniteTransition(label = "aca contextual rainbow travel")
         .animateFloat(0f, 1f, infiniteRepeatable(tween(3600, easing = LinearEasing)), label = "aca contextual perimeter position")
     val sendFill by animateColorAsState(
         if(canSend || recording) AppTheme.PrimaryBlue else if(dark) Color(0xFF272F40) else Color(0xFFD0D9EA),
@@ -186,7 +182,7 @@ fun AcaContextOverlay(
             val rainbowViolet = AilaAssistantViolet
             val rainbowTeal = AilaAssistantTeal
             Column(Modifier.fillMaxWidth()
-                .then(if (AppTheme.liteEffects) Modifier else Modifier.shadow(12.dp, composerShape))
+                .shadow(12.dp, composerShape)
                 .clip(composerShape).then(composerSurface)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .pointerInput(isInteractive,recording,transcribing) {

@@ -374,7 +374,7 @@ fun Modifier.ailaPulse(): Modifier {
 @Composable
 private fun RotatingPlaceholder(base: String, examples: List<String>) {
     var index by remember { mutableIntStateOf(-1) }
-    val reduce = AppTheme.reduceMotion || AppTheme.liteEffects
+    val reduce = AppTheme.reduceMotion
     LaunchedEffect(examples, reduce) {
         if (reduce) return@LaunchedEffect
         while (true) {

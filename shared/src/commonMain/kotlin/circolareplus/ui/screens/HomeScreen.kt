@@ -775,7 +775,7 @@ private fun HomeQuickIcon(
     val interactionSource = remember { MutableInteractionSource() }
     val glass = AppTheme.isGlass
     val nothing = AppTheme.isNothing
-    val reduceMotion = AppTheme.reduceMotion || AppTheme.liteEffects
+    val reduceMotion = AppTheme.reduceMotion
     // Material: riquadro tonale pieno che alla pressione stringe gli angoli (forma che si
     // deforma, come i pulsanti di M3 Expressive). Glass: vetro chiaro con filo di luce.
     val pressed by interactionSource.collectIsPressedAsState()

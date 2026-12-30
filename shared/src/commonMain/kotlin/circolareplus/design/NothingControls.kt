@@ -38,7 +38,7 @@ import kotlin.math.roundToInt
 @Composable
 fun Modifier.nothingPressFeedback(source: MutableInteractionSource): Modifier {
     val pressed by source.collectIsPressedAsState()
-    val animMs = if (AppTheme.reduceMotion || AppTheme.liteEffects) 0 else 150
+    val animMs = if (AppTheme.reduceMotion) 0 else 150
     val opacity = animateFloatAsState(
         if (pressed) .76f else 1f,
         animationSpec = tween(if (pressed && animMs > 0) 70 else animMs),
@@ -131,7 +131,7 @@ fun AilaIconControl(onClick: () -> Unit, modifier: Modifier = Modifier, enabled:
 
 @Composable
 fun NothingToggle(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val position = animateDpAsState(if (checked) 28.dp else 4.dp, tween(if (AppTheme.reduceMotion || AppTheme.liteEffects) 0 else 160), label = "nothingToggle")
+    val position = animateDpAsState(if (checked) 28.dp else 4.dp, tween(if (AppTheme.reduceMotion) 0 else 160), label = "nothingToggle")
     Box(modifier.size(56.dp, 48.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange), contentAlignment = Alignment.Center) {
         Box(Modifier.size(56.dp, 32.dp).clip(CircleShape).background(if (checked) AppTheme.TextDark else AppTheme.TrackFill)
             .border(1.dp, if (checked) AppTheme.TextDark else AppTheme.FieldOutline, CircleShape)) {

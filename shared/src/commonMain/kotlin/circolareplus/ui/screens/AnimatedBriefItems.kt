@@ -53,7 +53,7 @@ internal fun AnimatedBriefItems(
     }
 
     if (displayed.isEmpty()) return
-    val reduceMotion = AppTheme.reduceMotion || AppTheme.liteEffects
+    val reduceMotion = AppTheme.reduceMotion
     val density = LocalDensity.current
     val entranceOffset = with(density) { 32.dp.roundToPx() }
     val exitOffset = with(density) { 12.dp.roundToPx() }

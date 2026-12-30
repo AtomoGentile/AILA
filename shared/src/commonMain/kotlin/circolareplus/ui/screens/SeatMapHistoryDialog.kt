@@ -129,7 +129,7 @@ fun SeatMapHistoryDialog(
         properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)
     ) {
         Box(Modifier.fillMaxSize()) {
-            val lightMotion = AppTheme.reduceMotion || AppTheme.liteEffects
+            val lightMotion = AppTheme.reduceMotion
             AnimatedVisibility(
                 visibleState = transition,
                 modifier = Modifier.fillMaxSize(),

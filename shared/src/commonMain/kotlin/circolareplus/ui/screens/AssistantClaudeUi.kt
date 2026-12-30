@@ -908,10 +908,7 @@ internal fun AssistantModelPickerPopup(
                     modifier = Modifier
                         .widthIn(min = 280.dp, max = 360.dp)
                         .fillMaxWidth()
-                        .then(
-                            if (AppTheme.liteEffects) Modifier
-                            else Modifier.shadow(22.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black.copy(alpha = 0.45f))
-                        )
+                        .shadow(22.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black.copy(alpha = 0.45f))
                         .clip(RoundedCornerShape(28.dp))
                         .background(palette.elevatedBg)
                         .border(1.dp, palette.hairline, RoundedCornerShape(28.dp))
@@ -921,7 +918,7 @@ internal fun AssistantModelPickerPopup(
                             onClick = {}
                         )
                         .then(
-                            if (AppTheme.liteEffects || AppTheme.reduceMotion) Modifier
+                            if (AppTheme.reduceMotion) Modifier
                             else Modifier.animateContentSize(ailaSpatialSpring())
                         )
                         .verticalScroll(rememberScrollState())
@@ -1617,7 +1614,7 @@ private fun AssistantDrawerConversationRow(
     onClick: () -> Unit,
     onTogglePin: () -> Unit
 ) {
-    val lite = AppTheme.liteEffects || AppTheme.reduceMotion
+    val lite = AppTheme.reduceMotion
     val targetBg = if (active) palette.activeRowBg else Color.Transparent
     val targetInk = if (active) palette.activeRowInk else palette.ink
     val targetPinInk = if (active) palette.activeRowInk else palette.accent
@@ -1889,12 +1886,12 @@ internal fun AssistantSearchOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(if (AppTheme.liteEffects || AppTheme.reduceMotion) Modifier else Modifier.animateItem())
-                            .then(if (AppTheme.liteEffects || AppTheme.reduceMotion) Modifier else Modifier.assistantPressScale(rowInteraction, pressedScale = 0.97f))
+                            .then(if (AppTheme.reduceMotion) Modifier else Modifier.animateItem())
+                            .then(if (AppTheme.reduceMotion) Modifier else Modifier.assistantPressScale(rowInteraction, pressedScale = 0.97f))
                             .clip(RoundedCornerShape(18.dp))
                             .background(palette.elevatedBg)
                             .border(1.dp, palette.hairline, RoundedCornerShape(18.dp))
-                            .then(if (AppTheme.liteEffects || AppTheme.reduceMotion) Modifier else Modifier.assistantPressTint(rowInteraction, palette.pillBg))
+                            .then(if (AppTheme.reduceMotion) Modifier else Modifier.assistantPressTint(rowInteraction, palette.pillBg))
                             .clickable(
                                 interactionSource = rowInteraction,
                                 indication = null
@@ -2099,20 +2096,17 @@ internal fun AssistantComposer(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(
-                    if (AppTheme.liteEffects) Modifier
-                    else Modifier.shadow(
-                        elevation = if (AppTheme.isDarkMode || AppTheme.isNothing) 8.dp else 4.dp,
-                        shape = shape,
-                        ambientColor = palette.accent.copy(alpha = 0.22f),
-                        spotColor = palette.accent.copy(alpha = 0.22f)
-                    )
+                .shadow(
+                    elevation = if (AppTheme.isDarkMode || AppTheme.isNothing) 8.dp else 4.dp,
+                    shape = shape,
+                    ambientColor = palette.accent.copy(alpha = 0.22f),
+                    spotColor = palette.accent.copy(alpha = 0.22f)
                 )
                 .clip(shape)
                 .background(palette.composerBg)
                 .border(if (focused) 1.5.dp else 1.dp, borderBrush, shape)
                 .then(
-                    if (AppTheme.liteEffects || AppTheme.reduceMotion) Modifier
+                    if (AppTheme.reduceMotion) Modifier
                     else Modifier.animateContentSize(ailaSpatialSpring())
                 )
                 .padding(horizontal = 8.dp, vertical = 7.dp),

@@ -116,13 +116,12 @@ fun CircularDetailScreen(
         pdfError = null
         sections = emptyList()
         var receivedAny = false
-        val targetWidth = if (liteEffects) 1000 else 1240
 
         suspend fun renderInto(label: String?, bytes: ByteArray) {
             // La prima pagina disegnata sparisce dallo spinner e appare subito: non si aspettano
             // piu' tutte le pagine prima di mostrarne una, che per un documento lungo voleva dire
             // uno spinner fermo per parecchi secondi.
-            renderPdfPages(bytes, targetWidthPx = targetWidth).collect { page ->
+            renderPdfPages(bytes, targetWidthPx = 1240).collect { page ->
                 if (!receivedAny) {
                     receivedAny = true
                     isRenderingPdf = false

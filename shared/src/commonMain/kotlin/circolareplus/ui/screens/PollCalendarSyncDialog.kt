@@ -93,9 +93,9 @@ internal fun PollCalendarSyncDialog(
             AnimatedVisibility(
                 visibleState = transition,
                 modifier = Modifier.fillMaxSize(),
-                enter = if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeIn(ailaFadeSpec(AilaDuration.Quick))
+                enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick))
                     else slideInVertically(ailaMoveSpec(AilaDuration.Standard)) { it } + fadeIn(ailaFadeSpec(AilaDuration.Quick)),
-                exit = if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
                     else slideOutVertically(ailaMoveSpec(AilaDuration.Quick)) { it } + fadeOut(ailaFadeSpec(AilaDuration.Quick))
             ) {
                 Surface(
@@ -115,7 +115,7 @@ internal fun PollCalendarSyncDialog(
                         AnimatedContent(
                             targetState = loading,
                             transitionSpec = {
-                                if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
                                 else (fadeIn(ailaFadeSpec(AilaDuration.Quick)) + slideInVertically(ailaMoveSpec(AilaDuration.Quick)) { it / 24 }) togetherWith
                                     fadeOut(ailaFadeSpec(AilaDuration.Quick))
                             },

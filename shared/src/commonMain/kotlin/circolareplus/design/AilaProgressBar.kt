@@ -62,7 +62,7 @@ fun AilaProgressBar(
     } else {
         WavyProgressBar(
             progress = { animated.value },
-            isAnimatingWave = progress > 0f && progress < 1f && !AppTheme.reduceMotion && !AppTheme.liteEffects,
+            isAnimatingWave = progress > 0f && progress < 1f && !AppTheme.reduceMotion,
             color = color,
             trackColor = trackColor,
             modifier = modifier

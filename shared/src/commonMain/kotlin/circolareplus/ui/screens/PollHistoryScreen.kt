@@ -108,7 +108,7 @@ fun PollHistoryScreen(
         AnimatedContent(
             targetState = completedPolls.isEmpty(),
             transitionSpec = {
-                if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick)) togetherWith fadeOut(ailaFadeSpec(AilaDuration.Quick))
                 else (fadeIn(ailaFadeSpec(AilaDuration.Quick)) + slideInVertically(ailaMoveSpec(AilaDuration.Quick)) { it / 24 }) togetherWith
                     fadeOut(ailaFadeSpec(AilaDuration.Quick))
             },
@@ -192,7 +192,7 @@ fun PollHistoryScreen(
                                 color = AppTheme.TextMuted, style = MaterialTheme.typography.bodySmall)
                         }
                         Spacer(modifier = Modifier.height(AppTheme.Space12))
-                        val chevronRotation = if (AppTheme.reduceMotion || AppTheme.liteEffects) {
+                        val chevronRotation = if (AppTheme.reduceMotion) {
                             if (isExpanded) 90f else 0f
                         } else {
                             val animatedChevron by animateFloatAsState(
@@ -247,9 +247,9 @@ fun PollHistoryScreen(
 
                         AnimatedVisibility(
                             visible = isExpanded,
-                            enter = if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeIn(ailaFadeSpec(AilaDuration.Quick))
+                            enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec(AilaDuration.Quick))
                                 else expandVertically(ailaMoveSpec(AilaDuration.Standard)) + fadeIn(ailaFadeSpec(AilaDuration.Quick)),
-                            exit = if (AppTheme.reduceMotion || AppTheme.liteEffects) fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                            exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
                                 else shrinkVertically(ailaMoveSpec(AilaDuration.Quick)) + fadeOut(ailaFadeSpec(AilaDuration.Quick))
                         ) {
                             Column {

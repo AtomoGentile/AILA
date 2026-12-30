@@ -66,7 +66,7 @@ fun AnimatedFilterChip(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
-    val still = AppTheme.liteEffects || AppTheme.reduceMotion
+    val still = AppTheme.reduceMotion
 
     // Animazione colore di sfondo. Se il colore di selezione lo disegna il riquadro condiviso
     // (dentro un AilaSlidingChipRow), la chip da inattiva resta trasparente invece che una card

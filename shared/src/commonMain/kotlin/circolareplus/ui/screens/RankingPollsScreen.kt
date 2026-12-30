@@ -193,7 +193,7 @@ private fun RankingPollCard(
             modifier = Modifier
                 .padding(AppTheme.Space16)
                 .then(
-                    if (AppTheme.isNothing || AppTheme.liteEffects || AppTheme.reduceMotion) Modifier
+                    if (AppTheme.isNothing || AppTheme.reduceMotion) Modifier
                     else Modifier.animateContentSize()
                 )
         ) {
@@ -539,7 +539,7 @@ private fun RankingResults(results: List<RankingPollResultDto>, maxPoints: Int, 
             val position = positions[index]
             val fraction = if (maxPoints > 0) (result.points.toFloat() / maxPoints).coerceIn(0f, 1f) else 0f
             val barColor = if (position == 1) AppTheme.PrimaryBlue else AppTheme.TextFaint
-            val barProgressState = if (AppTheme.reduceMotion || AppTheme.liteEffects) {
+            val barProgressState = if (AppTheme.reduceMotion) {
                 rememberUpdatedState(fraction)
             } else {
                 animateFloatAsState(

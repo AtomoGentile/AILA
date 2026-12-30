@@ -13,17 +13,29 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import circolareplus.util.CivilDate
 import circolareplus.util.today
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -200,25 +212,94 @@ private fun buildSnowflakes(count: Int): List<SnowflakeState> = List(count) { i 
     )
 }
 
+private const val SNOWFLAKE_SPRITE_SIZE = 64
+private const val SNOWFLAKE_SPRITE_CENTER = 32f
+private const val SNOWFLAKE_SPRITE_RADIUS = 26f
+private val SnowflakeSpriteSrcSize = IntSize(SNOWFLAKE_SPRITE_SIZE, SNOWFLAKE_SPRITE_SIZE)
+private val SnowflakeSpriteDensity = Density(2f)
+
+private data class SnowflakeSprites(
+    val dendritic: ImageBitmap,
+    val star: ImageBitmap,
+    val feather: ImageBitmap
+)
+
+private fun renderSnowflakeSprite(
+    color: Color,
+    shadowColor: Color?,
+    shadowOffset: Offset,
+    drawCrystal: DrawScope.(center: Offset, radius: Float, rotationRad: Float, color: Color) -> Unit
+): ImageBitmap {
+    val bitmap = ImageBitmap(SNOWFLAKE_SPRITE_SIZE, SNOWFLAKE_SPRITE_SIZE)
+    val center = Offset(SNOWFLAKE_SPRITE_CENTER, SNOWFLAKE_SPRITE_CENTER)
+    CanvasDrawScope().draw(
+        density = SnowflakeSpriteDensity,
+        layoutDirection = LayoutDirection.Ltr,
+        canvas = androidx.compose.ui.graphics.Canvas(bitmap),
+        size = Size(SNOWFLAKE_SPRITE_SIZE.toFloat(), SNOWFLAKE_SPRITE_SIZE.toFloat())
+    ) {
+        if (shadowColor != null) {
+            drawCrystal(center + shadowOffset, SNOWFLAKE_SPRITE_RADIUS, 0f, shadowColor)
+        }
+        drawCrystal(center, SNOWFLAKE_SPRITE_RADIUS, 0f, color)
+    }
+    return bitmap
+}
+
+private fun buildSnowflakeSprites(snowBase: Color, withShadow: Boolean): SnowflakeSprites {
+    val shadowColor = if (withShadow) ChristmasPalette.SnowShadowLight.copy(alpha = 0.20f) else null
+    val shadowOffset = Offset(1.6f, 2.0f)
+    return SnowflakeSprites(
+        dendritic = renderSnowflakeSprite(snowBase, shadowColor, shadowOffset) { c, r, rot, col ->
+            drawDendriticSnowflake(c, r, rot, col)
+        },
+        star = renderSnowflakeSprite(snowBase, shadowColor, shadowOffset) { c, r, rot, col ->
+            drawStarSnowflake(c, r, rot, col)
+        },
+        feather = renderSnowflakeSprite(snowBase, shadowColor, shadowOffset) { c, r, rot, col ->
+            drawFeatherSnowflake(c, r, rot, col)
+        }
+    )
+}
+
 /**
  * Nevicata continua e realistica sopra l'intera app.
  *
  * - Usa integrazione continua del tempo reale (`dt` limitato a 50ms) dentro un singolo ciclo
  *   `withFrameNanos`: **nessuno scatto** di reset e **nessun salto** durante i cambi pagina.
- * - Legge il frame **solo nella fase di disegno** (`Canvas`): **zero ricomposizioni** per fotogramma.
+ * - Pre-renderizza i 3 cristalli (`DENDRITIC`, `STAR`, `FEATHER`) in sprite `ImageBitmap` 64x64
+ *   per un disegno ultra-veloce a 60/120fps con **zero ricomposizioni** per fotogramma.
  * - Montata su un `graphicsLayer` dedicato, non intercetta i tocchi e rispetta
  *   [AppTheme.reduceMotion] e [AppTheme.liteEffects].
  */
 @Composable
 fun ChristmasSnowfallOverlay(modifier: Modifier = Modifier) {
     val staticMode = AppTheme.reduceMotion
+    val lite = AppTheme.liteEffects
     val count = when {
-        staticMode -> 16
-        AppTheme.liteEffects -> 16
-        else -> 24
+        staticMode -> 24
+        lite -> 32
+        else -> 62
     }
     val flakes = remember(count) { buildSnowflakes(count) }
     val dark = AppTheme.isDarkMode
+    val density = LocalDensity.current
+    val snowBase = if (dark) ChristmasPalette.SnowLight else ChristmasPalette.SnowSoft
+    val sprites = remember(dark, lite, density) {
+        buildSnowflakeSprites(snowBase = snowBase, withShadow = !dark && !lite)
+    }
+    val spritePaint = remember {
+        Paint().apply {
+            isAntiAlias = true
+            filterQuality = FilterQuality.Low
+        }
+    }
+    val speckPaint = remember(snowBase) {
+        Paint().apply {
+            isAntiAlias = true
+            color = snowBase
+        }
+    }
 
     // Stato mutabile letto solo nella draw phase del Canvas per evitare ricomposizioni.
     val frameTick = remember { mutableFloatStateOf(0f) }
@@ -229,11 +310,10 @@ fun ChristmasSnowfallOverlay(modifier: Modifier = Modifier) {
             var lastNanos = 0L
             while (true) {
                 withFrameNanos { frameNanos ->
-                    if (lastNanos != 0L && frameNanos - lastNanos < 33_000_000L) return@withFrameNanos
                     val dt = if (lastNanos == 0L) {
                         0f
                     } else {
-                        ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
+                        ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     }
                     lastNanos = frameNanos
                     if (dt > 0f) {
@@ -281,50 +361,159 @@ fun ChristmasSnowfallOverlay(modifier: Modifier = Modifier) {
 
         // Lettura nello snapshot della fase di disegno: ridisegna il solo Canvas senza ricomporre l'albero UI.
         val t = frameTick.floatValue
-        val snowBase = if (dark) ChristmasPalette.SnowLight else ChristmasPalette.SnowSoft
-        val minStroke = 1.2.dp.toPx()
+        val radToDeg = 180f / PI.toFloat()
 
-        for (i in flakes.indices) {
-            val f = flakes[i]
-            val sway = if (staticMode) 0f else sin(t * f.swayFreq + f.swayPhase) * f.swayAmp
-            val x = (f.xNorm + sway) * w
-            val y = f.yNorm * h
-            if (x < -40f || x > w + 40f || y < -40f || y > h + 40f) continue
+        drawIntoCanvas { canvas ->
+            for (i in flakes.indices) {
+                val f = flakes[i]
+                val sway = if (staticMode) 0f else sin(t * f.swayFreq + f.swayPhase) * f.swayAmp
+                val x = (f.xNorm + sway) * w
+                val y = f.yNorm * h
+                if (x < -40f || x > w + 40f || y < -40f || y > h + 40f) continue
 
-            val radius = f.radiusDp.dp.toPx() * (if (f.kind == SnowflakeKind.DISTANT_SPECK) 1f else 0.95f + 0.05f * aspectAdjust)
-            val alpha = if (dark) f.alpha * 0.85f else f.alpha * 0.95f
-            val color = snowBase.copy(alpha = alpha)
+                val radius = f.radiusDp.dp.toPx() * (if (f.kind == SnowflakeKind.DISTANT_SPECK) 1f else 0.95f + 0.05f * aspectAdjust)
+                val alpha = if (dark) f.alpha * 0.85f else f.alpha * 0.95f
 
-            if (f.kind == SnowflakeKind.DISTANT_SPECK) {
-                drawCircle(color = color, radius = radius, center = Offset(x, y))
-            } else {
-                drawSimpleSnowflake(Offset(x, y), radius, f.rotationRad, color, minStroke)
+                if (f.kind == SnowflakeKind.DISTANT_SPECK) {
+                    speckPaint.alpha = alpha
+                    canvas.drawCircle(center = Offset(x, y), radius = radius, paint = speckPaint)
+                } else {
+                    val sprite = when (f.kind) {
+                        SnowflakeKind.DENDRITIC -> sprites.dendritic
+                        SnowflakeKind.STAR -> sprites.star
+                        SnowflakeKind.FEATHER -> sprites.feather
+                        SnowflakeKind.DISTANT_SPECK -> continue
+                    }
+                    val half = (radius * (SNOWFLAKE_SPRITE_CENTER / SNOWFLAKE_SPRITE_RADIUS)).roundToInt().coerceAtLeast(2)
+                    val sizePx = half * 2
+                    canvas.save()
+                    canvas.translate(x, y)
+                    canvas.rotate(f.rotationRad * radToDeg)
+                    spritePaint.alpha = alpha
+                    canvas.drawImageRect(
+                        image = sprite,
+                        srcOffset = IntOffset.Zero,
+                        srcSize = SnowflakeSpriteSrcSize,
+                        dstOffset = IntOffset(-half, -half),
+                        dstSize = IntSize(sizePx, sizePx),
+                        paint = spritePaint
+                    )
+                    canvas.restore()
+                }
             }
         }
     }
 }
 
-private val SnowflakeArmStep = (PI / 3.0).toFloat()
-
-/** Fiocco leggero a 6 raggi senza passaggi ombra duplicati. */
-private fun DrawScope.drawSimpleSnowflake(
+/** Fiocco di neve dendritico classico a 6 rami con doppia coppia di ramificazioni a V e cuore centrale. */
+private fun DrawScope.drawDendriticSnowflake(
     center: Offset,
     radius: Float,
     rotationRad: Float,
-    color: Color,
-    minStroke: Float
+    color: Color
 ) {
-    val stroke = (radius * 0.22f).coerceAtLeast(minStroke)
+    val mainStroke = (radius * 0.16f).coerceAtLeast(1.2.dp.toPx())
+    val branchStroke = (radius * 0.12f).coerceAtLeast(1.0.dp.toPx())
+    val armStep = (PI / 3.0).toFloat()
+    val branchAngle = (PI / 3.6).toFloat() // ~50°
+
     for (i in 0 until 6) {
-        val a = rotationRad + i * SnowflakeArmStep
-        drawLine(
-            color = color,
-            start = center,
-            end = Offset(center.x + cos(a) * radius, center.y + sin(a) * radius),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round
-        )
+        val a = rotationRad + i * armStep
+        val ca = cos(a)
+        val sa = sin(a)
+
+        // Ramo principale
+        val tip = Offset(center.x + ca * radius, center.y + sa * radius)
+        drawLine(color = color, start = center, end = tip, strokeWidth = mainStroke, cap = StrokeCap.Round)
+
+        // Ramificazione interna (~46% del raggio)
+        val innerOrigin = Offset(center.x + ca * radius * 0.46f, center.y + sa * radius * 0.46f)
+        val innerLen = radius * 0.34f
+        drawBranchPair(innerOrigin, a, branchAngle, innerLen, branchStroke, color)
+
+        // Ramificazione esterna (~74% del raggio)
+        val outerOrigin = Offset(center.x + ca * radius * 0.74f, center.y + sa * radius * 0.74f)
+        val outerLen = radius * 0.24f
+        drawBranchPair(outerOrigin, a, branchAngle, outerLen, branchStroke, color)
     }
+
+    // Piccolo nucleo centrale compatto per dare spessore al fiocco
+    drawCircle(color = color, radius = (radius * 0.16f).coerceAtLeast(1.2.dp.toPx()), center = center)
+}
+
+/** Cristallo stellare a 6 punte principali con 6 punte secondarie corte e chevron verso l'esterno. */
+private fun DrawScope.drawStarSnowflake(
+    center: Offset,
+    radius: Float,
+    rotationRad: Float,
+    color: Color
+) {
+    val mainStroke = (radius * 0.17f).coerceAtLeast(1.2.dp.toPx())
+    val branchStroke = (radius * 0.13f).coerceAtLeast(1.0.dp.toPx())
+    val armStep = (PI / 3.0).toFloat()
+    val halfStep = armStep * 0.5f
+    val branchAngle = (PI / 3.4).toFloat()
+
+    for (i in 0 until 6) {
+        val a = rotationRad + i * armStep
+        val ca = cos(a)
+        val sa = sin(a)
+
+        val tip = Offset(center.x + ca * radius, center.y + sa * radius)
+        drawLine(color = color, start = center, end = tip, strokeWidth = mainStroke, cap = StrokeCap.Round)
+
+        val chevOrigin = Offset(center.x + ca * radius * 0.58f, center.y + sa * radius * 0.58f)
+        drawBranchPair(chevOrigin, a, branchAngle, radius * 0.28f, branchStroke, color)
+
+        // Punta secondaria sfalsata
+        val sa2 = a + halfStep
+        val secTip = Offset(center.x + cos(sa2) * radius * 0.42f, center.y + sin(sa2) * radius * 0.42f)
+        drawLine(color = color, start = center, end = secTip, strokeWidth = branchStroke, cap = StrokeCap.Round)
+    }
+    drawCircle(color = color, radius = (radius * 0.14f).coerceAtLeast(1.0.dp.toPx()), center = center)
+}
+
+/** Fiocco morbido piumato a 6 braccia spesse, molto leggibile anche a piccole dimensioni. */
+private fun DrawScope.drawFeatherSnowflake(
+    center: Offset,
+    radius: Float,
+    rotationRad: Float,
+    color: Color
+) {
+    val stroke = (radius * 0.28f).coerceAtLeast(1.4.dp.toPx())
+    val armStep = (PI / 3.0).toFloat()
+    for (i in 0 until 6) {
+        val a = rotationRad + i * armStep
+        val end = Offset(center.x + cos(a) * radius * 0.88f, center.y + sin(a) * radius * 0.88f)
+        drawLine(color = color, start = center, end = end, strokeWidth = stroke, cap = StrokeCap.Round)
+    }
+    drawCircle(color = color, radius = radius * 0.28f, center = center)
+}
+
+private fun DrawScope.drawBranchPair(
+    origin: Offset,
+    armAngle: Float,
+    branchAngle: Float,
+    length: Float,
+    strokeWidth: Float,
+    color: Color
+) {
+    val leftAngle = armAngle - branchAngle
+    val rightAngle = armAngle + branchAngle
+    drawLine(
+        color = color,
+        start = origin,
+        end = Offset(origin.x + cos(leftAngle) * length, origin.y + sin(leftAngle) * length),
+        strokeWidth = strokeWidth,
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = color,
+        start = origin,
+        end = Offset(origin.x + cos(rightAngle) * length, origin.y + sin(rightAngle) * length),
+        strokeWidth = strokeWidth,
+        cap = StrokeCap.Round
+    )
 }
 
 private val GarlandBulbColors = listOf(

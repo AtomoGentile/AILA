@@ -3539,22 +3539,14 @@ fun MainAppShell(
                     // la forma si stringe.
                     alpha = if (shellRevealDone.value && shellRoute != ShellRoute.TABS) 0f else 1f
                 } else if (!AppTheme.isGlass) {
+                    // Material "fade through" anche per le tab: aprendo una schermata svaniscono,
+                    // tornando (es. dalla lettura di una circolare) riemergono crescendo appena,
+                    // invece di essere gia' li' ferme sotto la pagina che si chiude.
                     val c = covered.coerceIn(0f, 1f)
-                    if (AppTheme.liteEffects) {
-                        // Evita il buffer FBO alpha su tutta la schermata su dispositivi lenti / PWA.
-                        alpha = if (c >= 1f) 0f else 1f
-                        val scale = 1f - 0.04f * c
-                        scaleX = scale
-                        scaleY = scale
-                    } else {
-                        // Material "fade through" anche per le tab: aprendo una schermata svaniscono,
-                        // tornando (es. dalla lettura di una circolare) riemergono crescendo appena,
-                        // invece di essere gia' li' ferme sotto la pagina che si chiude.
-                        alpha = 1f - c
-                        val scale = 1f - 0.06f * c
-                        scaleX = scale
-                        scaleY = scale
-                    }
+                    alpha = 1f - c
+                    val scale = 1f - 0.06f * c
+                    scaleX = scale
+                    scaleY = scale
                 }
             }
             .drawWithContent {
@@ -3678,7 +3670,7 @@ fun MainAppShell(
                     val glassTabs = AppTheme.isGlass
                     val liteTabEffects = AppTheme.liteEffects
                     val reduceTabMotion = AppTheme.reduceMotion
-                    val glassCardMotion = glassTabs && !reduceTabMotion && !liteTabEffects
+                    val glassCardMotion = glassTabs && !reduceTabMotion
                     val pagerTop = remember { mutableFloatStateOf(0f) }
                     var dragAnchorY by remember { mutableStateOf<Float?>(null) }
                     val tabExitDuration = if (liteTabEffects || reduceTabMotion) 60 else 85
@@ -3697,18 +3689,8 @@ fun MainAppShell(
                         if (alreadyThere) {
                             confirmedTab = requestedTab
                             // Un tocco rapido annullato a meta' non deve lasciare la pagina sbiadita.
-                            if (tabFade.value < 1f) {
-                                if (liteTabEffects) tabFade.snapTo(1f)
-                                else tabFade.animateTo(1f, circolareplus.design.ailaFadeSpec(140))
-                            }
+                            if (tabFade.value < 1f) tabFade.animateTo(1f, circolareplus.design.ailaFadeSpec(140))
                             tabArrivalDirection = 0f
-                            return@LaunchedEffect
-                        }
-                        if (liteTabEffects) {
-                            tabArrivalDirection = 0f
-                            tabPager.scrollToPage(target)
-                            if (tabFade.value != 1f) tabFade.snapTo(1f)
-                            confirmedTab = requestedTab
                             return@LaunchedEffect
                         }
                         tabFade.animateTo(0f, circolareplus.design.ailaFadeSpec(tabExitDuration))
@@ -3774,19 +3756,16 @@ fun MainAppShell(
                                         }
                                     }
                             } else Modifier)
-                            .then(
-                                if (liteTabEffects) Modifier
-                                else Modifier.graphicsLayer {
-                                    alpha = tabFade.value
-                                    val arrival = if (!reduceTabMotion) {
-                                        (1f - alpha) * tabArrivalDirection
-                                    } else 0f
-                                    translationX = (if (glassTabs) 14.dp else 10.dp).toPx() * layoutSign * arrival
-                                    val scale = if (glassTabs) 1f else 1f - 0.02f * kotlin.math.abs(arrival)
-                                    scaleX = scale
-                                    scaleY = scale
-                                }
-                            )
+                            .graphicsLayer {
+                                alpha = tabFade.value
+                                val arrival = if (!liteTabEffects && !reduceTabMotion) {
+                                    (1f - alpha) * tabArrivalDirection
+                                } else 0f
+                                translationX = (if (glassTabs) 14.dp else 10.dp).toPx() * layoutSign * arrival
+                                val scale = if (glassTabs) 1f else 1f - 0.02f * kotlin.math.abs(arrival)
+                                scaleX = scale
+                                scaleY = scale
+                            }
                             .then(
                             // Lo sfondo a macchie e' fermo sullo schermo: le pagine trasparenti ci
                             // scorrono sopra. Qui se ne ridisegna una copia identica, spostata al
@@ -3836,7 +3815,7 @@ fun MainAppShell(
                         // Il pager trasla gia' le pagine. Manteniamo solo una lieve scala:
                         // alpha < 1 sull'intera pagina richiede un buffer fuori schermo e
                         // compositing aggiuntivo per entrambe le pagine a ogni frame.
-                        if (reduceTabMotion || glassCardMotion || liteTabEffects) Modifier
+                        if (reduceTabMotion || glassCardMotion) Modifier
                         else Modifier.graphicsLayer {
                             val offset = (tabPager.currentPage - page) + tabPager.currentPageOffsetFraction
                             val d = kotlin.math.abs(offset).coerceIn(0f, 1f)
@@ -4413,7 +4392,11 @@ fun MainAppShell(
                                     val unreadClassSectionIndices = remember(unreadClassSections) {
                                         unreadClassSections.mapTo(mutableSetOf()) { it.ordinal }
                                     }
-                                    val classSegmentedTabs: @Composable () -> Unit = {
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible=!isClassSearchOpen,
+                                        enter=androidx.compose.animation.expandVertically(circolareplus.design.ailaSpatialSpring()) + androidx.compose.animation.fadeIn(circolareplus.design.ailaFadeSpec(180)) + androidx.compose.animation.slideInVertically(initialOffsetY={-it/8}),
+                                        exit=androidx.compose.animation.fadeOut(circolareplus.design.ailaFadeSpec(100)) + androidx.compose.animation.shrinkVertically(circolareplus.design.ailaSpatialSpring()) + androidx.compose.animation.slideOutVertically(targetOffsetY={-it})
+                                    ) {
                                         circolareplus.design.AilaSegmentedTabs(
                                             labels = classSectionLabels,
                                             selectedIndex = classSection.ordinal,
@@ -4422,20 +4405,22 @@ fun MainAppShell(
                                             modifier = Modifier.fillMaxWidth().padding(horizontal = if(AppTheme.isNothing) 20.dp else AppTheme.Space16).padding(bottom = AppTheme.Space12)
                                         )
                                     }
-                                    if (AppTheme.liteEffects) {
-                                        if (!isClassSearchOpen) classSegmentedTabs()
-                                    } else {
-                                        androidx.compose.animation.AnimatedVisibility(
-                                            visible=!isClassSearchOpen,
-                                            enter=androidx.compose.animation.expandVertically(circolareplus.design.ailaSpatialSpring()) + androidx.compose.animation.fadeIn(circolareplus.design.ailaFadeSpec(180)) + androidx.compose.animation.slideInVertically(initialOffsetY={-it/8}),
-                                            exit=androidx.compose.animation.fadeOut(circolareplus.design.ailaFadeSpec(100)) + androidx.compose.animation.shrinkVertically(circolareplus.design.ailaSpatialSpring()) + androidx.compose.animation.slideOutVertically(targetOffsetY={-it})
-                                        ) {
-                                            classSegmentedTabs()
-                                        }
-                                    }
                                 }
                                 circolareplus.platform.PlatformBackHandler(enabled=isClassSearchOpen && selectedTab==MainTab.CLASS && shellRoute==ShellRoute.TABS) {isClassSearchOpen=false}
-                                val classSearchPanelContent: @Composable () -> Unit = {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible=isClassSearchOpen,
+                                    modifier=Modifier.fillMaxWidth().weight(1f),
+                                    enter=androidx.compose.animation.expandVertically(circolareplus.design.ailaSpatialSpring()) + androidx.compose.animation.fadeIn(circolareplus.design.ailaFadeSpec(180)) + androidx.compose.animation.slideInVertically(initialOffsetY={-it/8}),
+                                    exit=androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if(AppTheme.reduceMotion) 0 else 180)) +
+                                        androidx.compose.animation.shrinkVertically(
+                                            animationSpec=androidx.compose.animation.core.tween(if(AppTheme.reduceMotion) 0 else 260, easing=androidx.compose.animation.core.LinearOutSlowInEasing),
+                                            shrinkTowards=androidx.compose.ui.Alignment.Bottom
+                                        ) +
+                                        androidx.compose.animation.slideOutVertically(
+                                            animationSpec=androidx.compose.animation.core.tween(if(AppTheme.reduceMotion) 0 else 260, easing=androidx.compose.animation.core.LinearOutSlowInEasing),
+                                            targetOffsetY={-it}
+                                        )
+                                ) {
                                     ClassSearchPanel(onOpen={hit->
                                         isClassSearchOpen=false
                                         when(hit.kind) {
@@ -4451,30 +4436,6 @@ fun MainAppShell(
                                             "FORUM" -> {initialForumThread=hit.id;classSection=ClassSection.PERE;isInForum=true}
                                         }
                                     })
-                                }
-                                if (AppTheme.liteEffects) {
-                                    if (isClassSearchOpen) {
-                                        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                                            classSearchPanelContent()
-                                        }
-                                    }
-                                } else {
-                                    androidx.compose.animation.AnimatedVisibility(
-                                        visible=isClassSearchOpen,
-                                        modifier=Modifier.fillMaxWidth().weight(1f),
-                                        enter=androidx.compose.animation.expandVertically(circolareplus.design.ailaSpatialSpring()) + androidx.compose.animation.fadeIn(circolareplus.design.ailaFadeSpec(180)) + androidx.compose.animation.slideInVertically(initialOffsetY={-it/8}),
-                                        exit=androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if(AppTheme.reduceMotion) 0 else 180)) +
-                                            androidx.compose.animation.shrinkVertically(
-                                                animationSpec=androidx.compose.animation.core.tween(if(AppTheme.reduceMotion) 0 else 260, easing=androidx.compose.animation.core.LinearOutSlowInEasing),
-                                                shrinkTowards=androidx.compose.ui.Alignment.Bottom
-                                            ) +
-                                            androidx.compose.animation.slideOutVertically(
-                                                animationSpec=androidx.compose.animation.core.tween(if(AppTheme.reduceMotion) 0 else 260, easing=androidx.compose.animation.core.LinearOutSlowInEasing),
-                                                targetOffsetY={-it}
-                                            )
-                                    ) {
-                                        classSearchPanelContent()
-                                    }
                                 }
                                 // Dissolvenza tra le due sezioni: prima il contenuto veniva
                                 // sostituito di colpo, e con liste lunghe sembrava un salto.
@@ -4630,18 +4591,14 @@ fun MainAppShell(
                                 }
                                 }
                                 if (!isClassSearchOpen) {
-                                    if (AppTheme.liteEffects || AppTheme.reduceMotion) {
-                                        renderClassSection(classSection)
-                                    } else {
-                                        androidx.compose.animation.Crossfade(
-                                            targetState = classSection,
-                                            animationSpec = androidx.compose.animation.core.tween(
-                                                durationMillis = if (AppTheme.isGlass) 140 else 200
-                                            ),
-                                            label = "classSection"
-                                        ) { section ->
-                                            renderClassSection(section)
-                                        }
+                                    androidx.compose.animation.Crossfade(
+                                        targetState = classSection,
+                                        animationSpec = androidx.compose.animation.core.tween(
+                                            durationMillis = if (AppTheme.reduceMotion) 0 else if (AppTheme.isGlass) 140 else 200
+                                        ),
+                                        label = "classSection"
+                                    ) { section ->
+                                        renderClassSection(section)
                                     }
                                 }
                             }
@@ -4933,16 +4890,10 @@ fun MainAppShell(
                                         androidx.compose.animation.AnimatedVisibility(
                                             visibleState = historyTransition,
                                             modifier = Modifier.fillMaxSize(),
-                                            enter = when {
-                                                AppTheme.reduceMotion -> fadeIn(ailaFadeSpec())
-                                                AppTheme.liteEffects -> androidx.compose.animation.slideInVertically(ailaMoveSpec(AilaDuration.Quick)) { it }
-                                                else -> androidx.compose.animation.slideInVertically(ailaMoveSpec(AilaDuration.Standard)) { it } + fadeIn(ailaFadeSpec(AilaDuration.Quick))
-                                            },
-                                            exit = when {
-                                                AppTheme.reduceMotion -> fadeOut(ailaFadeSpec(AilaDuration.Quick))
-                                                AppTheme.liteEffects -> androidx.compose.animation.slideOutVertically(ailaMoveSpec(AilaDuration.Quick)) { it }
-                                                else -> androidx.compose.animation.slideOutVertically(ailaMoveSpec(AilaDuration.Quick)) { it } + fadeOut(ailaFadeSpec(AilaDuration.Quick))
-                                            }
+                                            enter = if (AppTheme.reduceMotion) fadeIn(ailaFadeSpec())
+                                                else androidx.compose.animation.slideInVertically(ailaMoveSpec(AilaDuration.Standard)) { it } + fadeIn(ailaFadeSpec(AilaDuration.Quick)),
+                                            exit = if (AppTheme.reduceMotion) fadeOut(ailaFadeSpec(AilaDuration.Quick))
+                                                else androidx.compose.animation.slideOutVertically(ailaMoveSpec(AilaDuration.Quick)) { it } + fadeOut(ailaFadeSpec(AilaDuration.Quick))
                                         ) {
                                             androidx.compose.runtime.CompositionLocalProvider(
                                                 circolareplus.design.LocalBottomBarPadding provides 0.dp,
@@ -7786,7 +7737,7 @@ private fun ColumnScope.AddEventManualStep(
                 recipientCandidates.forEach { candidate ->
                     val isSelected = candidate.id in selectedRecipientUserIds
                     val atLimit = !isSelected && selectedRecipientUserIds.size >= 5
-                    LightweightRecipientChip(
+                    circolareplus.design.AnimatedFilterChip(
                         label = "${candidate.firstName} ${candidate.lastName}".trim(),
                         isSelected = isSelected,
                         onClick = {
@@ -7804,39 +7755,6 @@ private fun ColumnScope.AddEventManualStep(
         }
     }
     Spacer(modifier = Modifier.height(AppTheme.Space24))
-}
-
-/** Pillola leggera senza animazioni per evitare decine di AnimatedFilterChip nel FlowRow destinatari. */
-@Composable
-private fun LightweightRecipientChip(
-    label: String,
-    isSelected: Boolean,
-    onClick: () -> Unit
-) {
-    val bgColor = if (isSelected) AppTheme.PrimaryBlue else AppTheme.SurfaceWhite
-    val borderColor = if (isSelected) AppTheme.PrimaryBlue else AppTheme.FieldOutline
-    val textColor = if (isSelected) {
-        if (AppTheme.isNothing) AppTheme.OnSelection else Color.White
-    } else AppTheme.TextMuted
-    val shape = RoundedCornerShape(AppTheme.SmallElementRadius)
-    Row(
-        modifier = Modifier
-            .clip(shape)
-            .background(bgColor)
-            .border(1.dp, borderColor, shape)
-            .clickable(onClick = onClick)
-            .heightIn(min = 36.dp)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-            color = textColor,
-            maxLines = 1
-        )
-    }
 }
 
 /** "3ª ora" o "Dalla 2ª alla 4ª ora"; vuoto se non e' stata scelta nessuna ora. */
@@ -9175,7 +9093,6 @@ private fun FloatingTabBar(
             }
         } else {
             val tabs = MainTab.entries
-            val lite = AppTheme.liteEffects
             val settles = remember {
                 tabs.map { tab -> androidx.compose.animation.core.Animatable(if (tab == selectedTab) 1f else 0f) }
             }
@@ -9190,7 +9107,6 @@ private fun FloatingTabBar(
                 }
             }
             val isDragging by remember(dragPosition) { derivedStateOf { dragPosition.value != null } }
-            val latestSelectedTab by rememberUpdatedState(selectedTab)
             androidx.compose.ui.layout.Layout(
                 modifier = Modifier
                     // Su tablet e iPad la pillola non si allunga per tutto lo schermo.
@@ -9218,13 +9134,8 @@ private fun FloatingTabBar(
                 val count = measurables.size
                 val totalWidth = constraints.maxWidth
                 val totalHeight = constraints.maxHeight
-                val selectedNow = latestSelectedTab
                 val weights = FloatArray(count) { i ->
-                    if (lite) {
-                        if (tabs[i] == selectedNow) 2.8f else 1f
-                    } else {
-                        1f + 1.8f * progressReaders[i]().coerceAtLeast(0f)
-                    }
+                    1f + 1.8f * progressReaders[i]().coerceAtLeast(0f)
                 }
                 var weightSum = 0f
                 for (w in weights) weightSum += w
@@ -9477,7 +9388,7 @@ private fun FloatingTabRail(
 
 @Composable
 private fun FloatingRailItem(tab: MainTab, selected: Boolean, hasUnread: Boolean, onClick: () -> Unit) {
-    val progressState = if (AppTheme.liteEffects) null else androidx.compose.animation.core.animateFloatAsState(
+    val progressState = androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
         // Molla viva da selezione, senza rimbalzo con "Riduci movimento".
         animationSpec = circolareplus.design.ailaBouncySpring(),
@@ -9514,7 +9425,7 @@ private fun FloatingRailItem(tab: MainTab, selected: Boolean, hasUnread: Boolean
                 .size(width = 56.dp, height = 32.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .drawBehind {
-                    val a = progressState?.value?.coerceIn(0f, 1f) ?: if (selected) 1f else 0f
+                    val a = progressState.value.coerceIn(0f, 1f)
                     if (a > 0f) drawRect(tint, alpha = a)
                 },
             contentAlignment = Alignment.Center
@@ -9601,7 +9512,6 @@ private fun FloatingTabItem(
     // riparte esattamente da dove il dito l'aveva lasciata, senza salti.
     val lastDragRef = remember { floatArrayOf(-1f) }
     val latestSelected by rememberUpdatedState(selected)
-    val latestLite by rememberUpdatedState(AppTheme.liteEffects)
     LaunchedEffect(dragPosition, tabIndex, settle) {
         androidx.compose.runtime.snapshotFlow {
             val d = dragPosition.value?.let { (1f - kotlin.math.abs(it - tabIndex)).coerceIn(0f, 1f) }
@@ -9614,21 +9524,16 @@ private fun FloatingTabItem(
                 lastDragRef[0] = -1f
             }
             val target = if (isSelected) 1f else 0f
-            if (latestLite) {
-                if (settle.value != target) settle.snapTo(target)
-            } else {
-                // Material: molla un filo piu' lenta e meno elastica di quella generale (ailaBouncySpring
-                // invece di ailaSpatialSpring), perche' la pillola che rimbalzava attraversando la barra
-                // risultava troppo vivace.
-                settle.animateTo(
-                    target,
-                    if (AppTheme.isGlass) ailaSpatialSpring()
-                    else circolareplus.design.ailaBouncySpring()
-                )
-            }
+            // Material: molla un filo piu' lenta e meno elastica di quella generale (ailaBouncySpring
+            // invece di ailaSpatialSpring), perche' la pillola che rimbalzava attraversando la barra
+            // risultava troppo vivace.
+            settle.animateTo(
+                target,
+                if (AppTheme.isGlass) ailaSpatialSpring()
+                else circolareplus.design.ailaBouncySpring()
+            )
         }
     }
-    val lite = AppTheme.liteEffects
     // Glass: la voce attiva e' una capsula di vetro grigio con icona e nome in blu, come la tab
     // bar di iOS 26. Expressive: l'indicatore "secondary container" di Material, pieno.
     val activeInk = if (AppTheme.isGlass) AppTheme.PrimaryBlue else AppTheme.OnSelection
@@ -9642,7 +9547,7 @@ private fun FloatingTabItem(
             .fillMaxSize()
             .clip(RoundedCornerShape(24.dp))
             .drawBehind {
-                val a = if (lite) (if (selected) 1f else 0f) else readProgress().coerceIn(0f, 1f)
+                val a = readProgress().coerceIn(0f, 1f)
                 if (a > 0f) drawRect(tint, alpha = a)
             }
             .clickable(
@@ -9674,48 +9579,34 @@ private fun FloatingTabItem(
         }
         // Il nome si apre e si chiude con lo stesso valore della pillola (larghezza e dissolvenza),
         // invece di un'animazione sua che partiva solo quando la voce cambiava.
-        if (lite) {
-            if (selected) {
-                Spacer(modifier = Modifier.width(AppTheme.Space8))
-                Text(
-                    text = tab.title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = activeInk,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
-            }
-        } else {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clipToBounds()
-                    .layout { measurable, constraints ->
-                        val labelT = readProgress().coerceIn(0f, 1f)
-                        if (labelT <= 0.001f) {
-                            layout(0, 0) {}
-                        } else {
-                            val placeable = measurable.measure(constraints.copy(minWidth = 0))
-                            val w = (placeable.width * labelT + 0.5f).toInt()
-                            layout(w, placeable.height) { placeable.placeRelative(0, 0) }
-                        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clipToBounds()
+                .layout { measurable, constraints ->
+                    val labelT = readProgress().coerceIn(0f, 1f)
+                    if (labelT <= 0.001f) {
+                        layout(0, 0) {}
+                    } else {
+                        val placeable = measurable.measure(constraints.copy(minWidth = 0))
+                        val w = (placeable.width * labelT + 0.5f).toInt()
+                        layout(w, placeable.height) { placeable.placeRelative(0, 0) }
                     }
-                    .graphicsLayer {
-                        val labelT = readProgress().coerceIn(0f, 1f)
-                        alpha = ((labelT - 0.35f) / 0.65f).coerceIn(0f, 1f)
-                    }
-            ) {
-                Spacer(modifier = Modifier.width(AppTheme.Space8))
-                Text(
-                    text = tab.title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = activeInk,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
-            }
+                }
+                .graphicsLayer {
+                    val labelT = readProgress().coerceIn(0f, 1f)
+                    alpha = ((labelT - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                }
+        ) {
+            Spacer(modifier = Modifier.width(AppTheme.Space8))
+            Text(
+                text = tab.title,
+                style = MaterialTheme.typography.labelLarge,
+                color = activeInk,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -9747,7 +9638,6 @@ private fun RowScope.GlassTabBarContent(
         val rightAnim = remember { androidx.compose.animation.core.Animatable(index + 1f) }
         val lastDragRef = remember { arrayOfNulls<Float>(1) }
         val latestIndex by rememberUpdatedState(index)
-        val latestLite by rememberUpdatedState(AppTheme.liteEffects)
         val latestReduceMotion by rememberUpdatedState(AppTheme.reduceMotion)
         LaunchedEffect(dragPosition) {
             androidx.compose.runtime.snapshotFlow {
@@ -9760,11 +9650,6 @@ private fun RowScope.GlassTabBarContent(
                     leftAnim.snapTo(position)
                     rightAnim.snapTo(position + 1f)
                     lastDragRef[0] = null
-                }
-                if (latestLite) {
-                    leftAnim.snapTo(targetIndex.toFloat())
-                    rightAnim.snapTo(targetIndex + 1f)
-                    return@collectLatest
                 }
                 val movingRight = targetIndex + .5f >= (leftAnim.value + rightAnim.value) / 2f
                 // Le due molle diverse sono la "goccia" che si stira: nel vocabolario di AilaMotion non

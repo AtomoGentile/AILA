@@ -1336,7 +1336,7 @@ private fun AssistantThinkingRow(
         displayEntries.count { it.kind == AssistantTraceKind.STEP }
     }
 
-    val reduceMotion = AppTheme.reduceMotion || AppTheme.liteEffects
+    val reduceMotion = AppTheme.reduceMotion
     val shimmerState: State<Float>? = if (reduceMotion) null else {
         val transition = rememberInfiniteTransition(label = "thinkingShimmer")
         transition.animateFloat(
@@ -1576,7 +1576,7 @@ private fun AssistantReasoningPanel(
     val contentSignature = remember(visibleEntries) {
         visibleEntries.sumOf { (entry, _) -> entry.title.length + entry.detail.length + 1 }
     }
-    val reduceMotion = AppTheme.reduceMotion || AppTheme.liteEffects
+    val reduceMotion = AppTheme.reduceMotion
 
     // Live streaming follows the newest entry (throttled to avoid scrolling on every token).
     LaunchedEffect(isActive, contentSignature) {

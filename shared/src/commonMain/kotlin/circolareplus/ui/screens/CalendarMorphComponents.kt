@@ -155,7 +155,7 @@ internal fun TimetableTimeline(
     subjectColorOverrides: Map<String, String>
 ) {
     val uri = LocalUriHandler.current
-    val staticTransition = AppTheme.reduceMotion || AppTheme.liteEffects
+    val staticTransition = AppTheme.reduceMotion
     val reduceMotion = AppTheme.reduceMotion
     val accentCyan = AppTheme.AccentCyan
     val isDarkMode = AppTheme.isDarkMode

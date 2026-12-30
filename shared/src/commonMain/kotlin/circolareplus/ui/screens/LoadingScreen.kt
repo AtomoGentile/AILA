@@ -115,7 +115,7 @@ fun AilaLoadingScreen(
     // lavorando e non è piantata.
     // Con il movimento ridotto la transizione infinita non si crea affatto (fase ferma a 0, cioè
     // scala 1): un'animazione infinita con durata cambiata girerebbe comunque a ogni fotogramma.
-    val breathPhase: State<Float> = if (reduceMotion || AppTheme.liteEffects) {
+    val breathPhase: State<Float> = if (reduceMotion) {
         rememberUpdatedState(0f)
     } else {
         val breath = rememberInfiniteTransition(label = "respiro")

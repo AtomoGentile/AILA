@@ -54,18 +54,10 @@ fun AilaMorphingLoader(
         return
     }
     val reduceMotion = AppTheme.reduceMotion
-    if (reduceMotion || AppTheme.liteEffects) {
-        val rotation = if (reduceMotion) null else rememberInfiniteTransition(label = "morphingLoaderLite")
-            .animateFloat(
-                initialValue = 0f,
-                targetValue = 360f,
-                animationSpec = infiniteRepeatable(tween(durationMillis = 1600, easing = LinearEasing), RepeatMode.Restart),
-                label = "morphRotationLite"
-            )
+    if (reduceMotion) {
         Box(
             modifier = modifier
                 .size(size)
-                .then(if (rotation != null) Modifier.graphicsLayer { rotationZ = rotation.value } else Modifier)
                 .drawWithCache {
                     val staticPath = buildAilaCookiePath(this.size, lobes = 8, depth = 0.10f)
                     onDrawBehind { drawPath(staticPath, color) }

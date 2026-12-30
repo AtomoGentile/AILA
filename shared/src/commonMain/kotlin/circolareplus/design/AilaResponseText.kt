@@ -34,39 +34,29 @@ fun AilaResponseText(
     onComplete: () -> Unit = {}
 ) {
     val reduceMotion = AppTheme.reduceMotion
-    val liteEffects = AppTheme.liteEffects
-    val perCharReveal = animate && !reduceMotion && !liteEffects
+    val perCharReveal = animate && !reduceMotion
     var visibleCharacters by rememberSaveable(responseId, text) {
         mutableIntStateOf(if (perCharReveal) 0 else text.length)
     }
     var entrance by rememberSaveable(responseId, text) {
-        mutableFloatStateOf(if (animate && !reduceMotion) 0f else 1f)
+        mutableFloatStateOf(if (perCharReveal) 0f else 1f)
     }
     val completed by rememberUpdatedState(onComplete)
-    LaunchedEffect(responseId, text, animate, reduceMotion, liteEffects) {
-        if (!animate || reduceMotion || text.isEmpty()) {
+    LaunchedEffect(responseId, text, animate, reduceMotion) {
+        if (!perCharReveal || text.isEmpty()) {
             visibleCharacters = text.length
             entrance = 1f
-        } else if (liteEffects) {
-            visibleCharacters = text.length
-            if (entrance < 1f) {
-                val initialEntrance = entrance
-                val start = withFrameNanos { it }
-                do {
-                    val elapsed = withFrameNanos { it } - start
-                    entrance = initialEntrance + (1f - initialEntrance) * FastOutSlowInEasing.transform((elapsed / 280_000_000f).coerceIn(0f, 1f))
-                } while (entrance < 1f)
-            }
         } else if (visibleCharacters < text.length || entrance < 1f) {
             val initialCharacters = visibleCharacters
             val initialEntrance = entrance
             val durationNanos = ((text.length - initialCharacters).toLong() * 8L).coerceIn(360L, 2400L) * 1_000_000L
+            val minStepNanos = if (text.length > 400) 20_000_000L else 0L
             val start = withFrameNanos { it }
             var lastUpdateNanos = 0L
             do {
                 val now = withFrameNanos { it }
                 val elapsed = now - start
-                if (now - lastUpdateNanos >= 32_000_000L || elapsed >= durationNanos) {
+                if (minStepNanos == 0L || now - lastUpdateNanos >= minStepNanos || elapsed >= durationNanos) {
                     lastUpdateNanos = now
                     val progress = (elapsed.toDouble() / durationNanos).coerceIn(0.0, 1.0)
                     var end = initialCharacters + ((text.length - initialCharacters) * progress).toInt()

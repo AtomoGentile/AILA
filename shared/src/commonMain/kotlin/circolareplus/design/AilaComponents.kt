@@ -288,7 +288,7 @@ fun AilaSegmentedTabs(
                     .width(segmentWidth)
                     .height(rowHeight)
                     .then(
-                        if (AppTheme.isGlass && !AppTheme.liteEffects) Modifier.shadow(3.dp, RoundedCornerShape(percent = 50))
+                        if (AppTheme.isGlass) Modifier.shadow(3.dp, RoundedCornerShape(percent = 50))
                         else Modifier
                     )
                     .clip(RoundedCornerShape(percent = 50))
@@ -399,7 +399,7 @@ fun AilaSlidingChipRow(
                     .ailaAnimatedBar(left = { animatedLeft.value }, width = { animatedWidth.value }, top = with(density) { target.top.toDp() })
                     .height(with(density) { target.height.toDp() })
                     .then(
-                        if (AppTheme.isGlass && !AppTheme.liteEffects) Modifier.shadow(3.dp, RoundedCornerShape(percent = 50))
+                        if (AppTheme.isGlass) Modifier.shadow(3.dp, RoundedCornerShape(percent = 50))
                         else Modifier
                     )
                     .clip(RoundedCornerShape(percent = 50))
@@ -660,7 +660,7 @@ fun Modifier.ailaMorphClip(
 ): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
     val percent = remember(restPercent) { Animatable(restPercent) }
-    val squash = pressed && !AppTheme.isGlass && !AppTheme.isNothing && !AppTheme.liteEffects && !AppTheme.reduceMotion
+    val squash = pressed && !AppTheme.isGlass && !AppTheme.isNothing && !AppTheme.reduceMotion
     LaunchedEffect(squash, restPercent) {
         if (squash) percent.animateTo(pressedPercent.toFloat(), spring(stiffness = 1400f))
         else percent.animateTo(restPercent, spring(dampingRatio = 0.5f, stiffness = 600f))
@@ -1383,10 +1383,7 @@ fun AilaSwitch(
                     top = SwitchPadding
                 )
                 .height(SwitchThumbSize)
-                .then(
-                    if (AppTheme.liteEffects) Modifier
-                    else Modifier.shadow(elevation = 1.5.dp, shape = RoundedCornerShape(50), clip = false)
-                )
+                .shadow(elevation = 1.5.dp, shape = RoundedCornerShape(50), clip = false)
                 .clip(RoundedCornerShape(50))
                 .background(Color.White)
         )
@@ -1422,7 +1419,7 @@ fun AilaFab(
             .then(if (glass && !transformInGlass) Modifier else Modifier.ailaTransformOrigin(17.dp, buttonColor = AppTheme.TintBlue))
             .then(if (glass) Modifier.ailaPressScale(interactionSource, 0.9f) else Modifier)
             .then(
-                if (AppTheme.isNothing || AppTheme.liteEffects) Modifier
+                if (AppTheme.isNothing) Modifier
                 else Modifier.shadow(
                     if (glass) 8.dp else 6.dp,
                     shadowShape,

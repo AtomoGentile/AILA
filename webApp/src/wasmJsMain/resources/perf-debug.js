@@ -17,16 +17,16 @@
 //          salvata sul dispositivo.
 (function () {
   'use strict';
-  var lowEndDevice = (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-    (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
-  var DEFAULT_DPR_CAP = lowEndDevice ? 1.5 : 2;
-  var perf = false;
-  var dprCap = DEFAULT_DPR_CAP;
   // Il browser non dice "sono un iPhone" in modo diretto: si legge lo user agent. Gli iPad recenti
   // si presentano come Mac, ma un Mac vero non ha lo schermo tattile (stesso criterio di
   // Platform.wasmJs.kt e ios-keyboard.js).
   var ua = navigator.userAgent || '';
   var isIOS = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1);
+  var lowEndDevice = (navigator.deviceMemory && navigator.deviceMemory <= 3) ||
+    (!isIOS && navigator.deviceMemory && navigator.deviceMemory <= 4 && navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+  var DEFAULT_DPR_CAP = lowEndDevice ? 1.5 : 2;
+  var perf = false;
+  var dprCap = DEFAULT_DPR_CAP;
   window.__ailaA11y = isIOS;
   try {
     var a = /[?&]a11y=([01])/.exec(location.search);

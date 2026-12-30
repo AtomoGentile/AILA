@@ -34,7 +34,7 @@ internal fun VoiceRecordingPanel(
 ) {
     var seconds by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { while(true) { delay(1000);seconds++ } }
-    val reduce = AppTheme.reduceMotion || AppTheme.liteEffects
+    val reduce = AppTheme.reduceMotion
     val pulse=if(reduce) null else rememberInfiniteTransition(label="recording").animateFloat(
         .45f,1f,infiniteRepeatable(tween(800),RepeatMode.Reverse),label="recording light")
     Column(Modifier.fillMaxWidth().background(AppTheme.CardSurface,RoundedCornerShape(28.dp))
@@ -65,7 +65,7 @@ internal fun ChatVoiceRecordingBar(
 ) {
     var seconds by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(1000); seconds++ } }
-    val reduce = AppTheme.reduceMotion || AppTheme.liteEffects
+    val reduce = AppTheme.reduceMotion
     val sharedTransition = if (reduce) null else rememberInfiniteTransition(label = "chatRecShared")
     val pulse = sharedTransition?.animateFloat(
         0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "chatRecDot"

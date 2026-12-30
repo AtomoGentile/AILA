@@ -69,7 +69,7 @@ import kotlinx.coroutines.delay
 @Suppress("UNUSED_PARAMETER")
 @Composable
 fun Modifier.ailaAppear(index: Int = 0, enabled: Boolean = true): Modifier {
-    if (!AppTheme.isNothing || !enabled || AppTheme.reduceMotion || AppTheme.liteEffects) return this
+    if (!AppTheme.isNothing || !enabled || AppTheme.reduceMotion) return this
     val reveal = remember { Animatable(0f) }
     LaunchedEffect(Unit) { reveal.animateTo(1f, tween(180, delayMillis = index.coerceIn(0,3)*24)) }
     return graphicsLayer { alpha = reveal.value; translationY = (1f-reveal.value)*6.dp.toPx() }
@@ -240,13 +240,12 @@ fun Modifier.ailaGlassOverlay(
 ): Modifier {
     val isPressed by interactionSource.collectIsPressedAsState()
     val reduceMotion = AppTheme.reduceMotion
-    val liteEffects = AppTheme.liteEffects
 
     // Punto del tocco: il colore parte da lì, non dal centro — così sembra davvero "arrivare"
     // da dove hai messo il dito invece di comparire uniforme su tutto il pulsante.
     var pressPosition by remember { mutableStateOf(Offset.Zero) }
-    LaunchedEffect(interactionSource, reduceMotion, liteEffects) {
-        if (reduceMotion || liteEffects) return@LaunchedEffect
+    LaunchedEffect(interactionSource, reduceMotion) {
+        if (reduceMotion) return@LaunchedEffect
         interactionSource.interactions.collect { interaction ->
             if (interaction is PressInteraction.Press) {
                 pressPosition = interaction.pressPosition
@@ -267,7 +266,7 @@ fun Modifier.ailaGlassOverlay(
         drawContent()
         val p = fillProgress.value
         if (p > 0f) {
-            if (reduceMotion || liteEffects) {
+            if (reduceMotion) {
                 drawRect(color = tint, alpha = 0.24f * p)
                 return@drawWithContent
             }
@@ -282,10 +281,13 @@ fun Modifier.ailaGlassOverlay(
                 radius = radius,
                 center = pressPosition
             )
-            // Soft inner translucent circle instead of per-frame Brush.radialGradient allocation.
             drawCircle(
-                color = tint.copy(alpha = tint.alpha * 0.22f * p),
-                radius = (radius * 0.6f).coerceAtLeast(1f),
+                brush = Brush.radialGradient(
+                    colors = listOf(tint.copy(alpha = tint.alpha * 0.55f * p), tint.copy(alpha = 0f)),
+                    center = pressPosition,
+                    radius = radius
+                ),
+                radius = radius,
                 center = pressPosition
             )
         }

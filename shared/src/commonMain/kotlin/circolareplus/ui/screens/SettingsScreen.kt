@@ -309,7 +309,7 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(AppTheme.Space8))
                             Text(
-                                text = "Riduce sfocature, ombre e animazioni continue. In Auto si attiva su PWA e dispositivi base gamma.",
+                                text = "Sfocature in tempo reale ed effetti sfondo pesanti (auto su PWA e dispositivi base gamma).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = AppTheme.TextMuted
                             )
@@ -1451,7 +1451,7 @@ private fun AccentPicker(
                     if (AppTheme.isDarkMode) option.primaryDark else option.primaryLight
                 )
                 val targetRing = if (isSelected) 3.dp else 0.dp
-                val ring = if (AppTheme.liteEffects || AppTheme.reduceMotion) targetRing
+                val ring = if (AppTheme.reduceMotion) targetRing
                 else androidx.compose.animation.core.animateDpAsState(
                     targetValue = targetRing,
                     // Selezione che risponde al dito: molla giocosa del sistema (senza rimbalzo con

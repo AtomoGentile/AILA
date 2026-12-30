@@ -40,7 +40,7 @@ internal fun NothingBriefCard(
     val entries = remember(items) { items.distinctBy { it.id } }
     val visible = remember(entries, expanded) { if (expanded) entries else entries.take(3) }
     val mono = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
-    val animateSize = !AppTheme.liteEffects && !AppTheme.reduceMotion
+    val animateSize = !AppTheme.reduceMotion
     Column(
         modifier
             .fillMaxWidth()

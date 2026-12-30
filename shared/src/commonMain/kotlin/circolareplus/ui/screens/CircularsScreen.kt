@@ -285,7 +285,7 @@ private fun SmoothAnalysisSpinner(
     color: Color,
     modifier: Modifier = Modifier
 ) {
-    if (AppTheme.reduceMotion || AppTheme.liteEffects) {
+    if (AppTheme.reduceMotion) {
         AilaDot(color = color, modifier = modifier)
         return
     }

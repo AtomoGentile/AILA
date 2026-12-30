@@ -98,7 +98,6 @@ fun CalendarScreen(
     val morphScope = rememberCoroutineScope()
     // Reduced motion keeps direct gesture feedback on the handle but avoids spatial morphing.
     val reduceMotion by rememberUpdatedState(AppTheme.reduceMotion)
-    val liteEffects = AppTheme.liteEffects
     val progressProvider: () -> Float = remember(morph) {
         { if (reduceMotion) { if (morph.timetable) 1f else 0f } else morph.progress }
     }
@@ -255,34 +254,22 @@ fun CalendarScreen(
                         targetState = visibleYear * 100 + visibleMonth,
                         modifier = Modifier.fillMaxWidth().clipToBounds(),
                         transitionSpec = {
-                            if (liteEffects) {
-                                androidx.compose.animation.ContentTransform(
-                                    targetContentEnter = androidx.compose.animation.fadeIn(
-                                        circolareplus.design.ailaFadeSpec(140)
-                                    ),
-                                    initialContentExit = androidx.compose.animation.fadeOut(
-                                        circolareplus.design.ailaFadeSpec(90)
-                                    ),
-                                    sizeTransform = null
-                                )
-                            } else {
-                                val forward = targetState > initialState
-                                androidx.compose.animation.ContentTransform(
-                                    targetContentEnter = androidx.compose.animation.fadeIn(
-                                        circolareplus.design.ailaFadeSpec(220, delayMillis = 60)
-                                    ) + androidx.compose.animation.slideInHorizontally(
-                                        circolareplus.design.ailaNavigationSpring()
-                                    ) { w -> if (forward) w / 4 else -w / 4 },
-                                    initialContentExit = androidx.compose.animation.fadeOut(
-                                        circolareplus.design.ailaFadeSpec(120)
-                                    ) + androidx.compose.animation.slideOutHorizontally(
-                                        circolareplus.design.ailaNavigationSpring()
-                                    ) { w -> if (forward) -w / 4 else w / 4 },
-                                    sizeTransform = androidx.compose.animation.SizeTransform(clip = false) { _, _ ->
-                                        circolareplus.design.ailaNavigationSpring()
-                                    }
-                                )
-                            }
+                            val forward = targetState > initialState
+                            androidx.compose.animation.ContentTransform(
+                                targetContentEnter = androidx.compose.animation.fadeIn(
+                                    circolareplus.design.ailaFadeSpec(220, delayMillis = 60)
+                                ) + androidx.compose.animation.slideInHorizontally(
+                                    circolareplus.design.ailaNavigationSpring()
+                                ) { w -> if (forward) w / 4 else -w / 4 },
+                                initialContentExit = androidx.compose.animation.fadeOut(
+                                    circolareplus.design.ailaFadeSpec(120)
+                                ) + androidx.compose.animation.slideOutHorizontally(
+                                    circolareplus.design.ailaNavigationSpring()
+                                ) { w -> if (forward) -w / 4 else w / 4 },
+                                sizeTransform = androidx.compose.animation.SizeTransform(clip = false) { _, _ ->
+                                    circolareplus.design.ailaNavigationSpring()
+                                }
+                            )
                         },
                         label = "monthGrid"
                     ) { key ->
@@ -371,10 +358,7 @@ fun CalendarScreen(
             // La molla sull'altezza: la card "Nessun evento" lascia il posto al nuovo evento, e le
             // card sotto scendono, invece di saltare.
             Column(
-                modifier = Modifier.fillMaxWidth().then(
-                    if (liteEffects) Modifier
-                    else Modifier.animateContentSize(circolareplus.design.ailaNavigationSpring())
-                )
+                modifier = Modifier.fillMaxWidth().animateContentSize(circolareplus.design.ailaNavigationSpring())
             ) {
                 conflicts[selectedDateIso].orEmpty().forEach { conflict ->
                     CalendarConflictNotice(conflict)

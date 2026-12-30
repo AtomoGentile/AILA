@@ -447,7 +447,7 @@ private fun PollProgressHeader(
     }
     val targetProgress = progress.coerceIn(0f, 1f)
     val barColor = if (isSubmitted) AppTheme.PollGreen else AppTheme.PrimaryBlue
-    val progressState = if (AppTheme.reduceMotion || AppTheme.liteEffects) {
+    val progressState = if (AppTheme.reduceMotion) {
         rememberUpdatedState(targetProgress)
     } else {
         animateFloatAsState(
@@ -846,7 +846,7 @@ private fun VoteCircle(
         !enabled -> AppTheme.TintSlate
         else -> color.copy(alpha = 0.14f)
     }
-    val lite = AppTheme.liteEffects || AppTheme.isNothing || AppTheme.reduceMotion
+    val lite = AppTheme.isNothing || AppTheme.reduceMotion
     val fill = if (lite) {
         targetFill
     } else {
@@ -874,14 +874,14 @@ private fun VoteCircle(
         val isPressed by interactionSource.collectIsPressedAsState()
         // La molla "giocosa" dei pallini che rispondono al dito: con "Riduci movimento" perde il
         // rimbalzo da sola, la molla scritta a mano non lo sapeva.
-        val scale by animateFloatAsState(
+        val scale = animateFloatAsState(
             targetValue = if (isPressed && enabled) 0.88f else 1f,
             animationSpec = ailaBouncySpring(),
             label = "voteCircleScale"
         )
         Modifier
             .size(34.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .graphicsLayer { val s = scale.value; scaleX = s; scaleY = s }
             .clip(CircleShape)
             .background(fill)
             .border(

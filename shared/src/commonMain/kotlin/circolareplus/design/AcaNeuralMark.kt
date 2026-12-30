@@ -31,7 +31,7 @@ private val AcaNeuralBrushes = listOf(
 @Composable
 internal fun AcaNeuralMark(thinking: Boolean, modifier: Modifier = Modifier) {
     if (AppTheme.isNothing) { NothingMatrixLoader(modifier.size(42.dp), AppTheme.TextDark); return }
-    val animate = thinking && !AppTheme.reduceMotion && !AppTheme.liteEffects
+    val animate = thinking && !AppTheme.reduceMotion
     val phase = if (animate) {
         rememberInfiniteTransition(label = "aca neural mark").animateFloat(
             0f, 6.2831855f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "aca neural orbit"

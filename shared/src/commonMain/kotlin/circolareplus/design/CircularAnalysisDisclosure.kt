@@ -38,7 +38,7 @@ import circolareplus.domain.model.Circular
 fun CircularAnalysisDisclosure(circulars: List<Circular>, modifier: Modifier = Modifier) {
     if (circulars.isEmpty()) return
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val reduced = AppTheme.reduceMotion || AppTheme.liteEffects
+    val reduced = AppTheme.reduceMotion
     val rotation = animateFloatAsState(
         if (expanded) 90f else 0f,
         animationSpec = tween(if (reduced) 0 else 200),

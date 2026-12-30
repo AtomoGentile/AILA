@@ -842,7 +842,7 @@ private fun AiChoiceCard(
         animationSpec = ailaColorSpec(),
         label = "aiCardBorder"
     )
-    val animateSize = !AppTheme.liteEffects && !AppTheme.reduceMotion
+    val animateSize = !AppTheme.reduceMotion
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1072,7 +1072,7 @@ private fun OnboardingIllustration(page: OnboardingPage, height: Dp = 250.dp) {
     // "Riduci movimento" del sistema: riquadro fermo (puntini, aloni e disco a meta' corsa). La
     // transizione infinita non viene proprio creata, cosi' non resta nessun ciclo a girare; se
     // l'impostazione cambia, Compose toglie o rimette il ramo e il ciclo si ferma o riparte.
-    val reduceMotion = AppTheme.reduceMotion || AppTheme.liteEffects
+    val reduceMotion = AppTheme.reduceMotion
     val orbit: State<Float>
     val breath: State<Float>
     val drift: State<Float>

@@ -975,7 +975,7 @@ private fun DeliveryProgressCard(
     canEdit: Boolean
 ) {
     val progressTarget = if (total > 0) delivered.toFloat() / total.toFloat() else 0f
-    val lite = AppTheme.liteEffects || AppTheme.reduceMotion
+    val lite = AppTheme.reduceMotion
     val animatedProgress = if (lite) rememberUpdatedState(progressTarget)
     else animateFloatAsState(targetValue = progressTarget, label = "deliveryProgress")
     val pct = if (total > 0) (delivered * 100) / total else 0
@@ -1079,7 +1079,7 @@ private fun DeliveryStudentRow(
     onToggle: (Boolean) -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val lite = AppTheme.liteEffects || AppTheme.reduceMotion
+    val lite = AppTheme.reduceMotion
     val targetAvatarBg = if (person.received) AppTheme.TintGreen else AppTheme.BackgroundLight
     val targetAvatarInk = if (person.received) AppTheme.TintGreenInk else AppTheme.TextMuted
     val targetCheckBg = if (person.received) AppTheme.TintGreenInk else Color.Transparent

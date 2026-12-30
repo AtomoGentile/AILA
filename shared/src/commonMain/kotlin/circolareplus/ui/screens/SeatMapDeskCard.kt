@@ -76,7 +76,7 @@ fun SeatMapDeskCard(
         return
     }
     val glass = AppTheme.isGlass
-    val animateFocus = canFocus && !AppTheme.liteEffects && !AppTheme.reduceMotion
+    val animateFocus = canFocus && !AppTheme.reduceMotion
 
     // Forme statiche: evita di riallocare RoundedCornerShape a ogni fotogramma durante l'evidenziazione.
     val shape = when {
