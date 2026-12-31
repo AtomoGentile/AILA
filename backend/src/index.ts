@@ -59,7 +59,7 @@ app.use('*', async (c, next) => {
   return cors({
     origin: (origin) => (allowed.includes(origin) || origin === BETA_PWA_ORIGIN || LOCALHOST_ORIGIN.test(origin) ? origin : null),
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization'],
+    allowHeaders: ['Content-Type', 'Authorization', 'X-Admin-Secret'],
     maxAge: 86400,
   })(c, next);
 });

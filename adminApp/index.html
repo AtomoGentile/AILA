@@ -1,0 +1,953 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#4f46e5" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <title>AILA · Pannello di Controllo</title>
+  <style>
+    :root {
+      --bg: #f4f5f9;
+      --surface: #ffffff;
+      --surface-2: #f8f9fc;
+      --text: #14172a;
+      --muted: #606680;
+      --line: #e2e5ef;
+      --accent: #4f46e5;
+      --accent-hover: #4338ca;
+      --accent-ink: #ffffff;
+      --ok: #059669;
+      --ok-bg: #ecfdf5;
+      --warn: #d97706;
+      --warn-bg: #fffbeb;
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+      --code-bg: #eef0fb;
+      --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 4px 12px rgba(16, 24, 40, .04);
+      --radius: 14px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0c0e1a;
+        --surface: #151828;
+        --surface-2: #1c2035;
+        --text: #eef0fa;
+        --muted: #98a0be;
+        --line: #282d47;
+        --accent: #7c75ff;
+        --accent-hover: #908aff;
+        --accent-ink: #0c0e1a;
+        --ok: #34d399;
+        --ok-bg: rgba(52, 211, 153, .12);
+        --warn: #fbbf24;
+        --warn-bg: rgba(251, 191, 36, .12);
+        --danger: #f87171;
+        --danger-bg: rgba(248, 113, 113, .12);
+        --code-bg: #222645;
+        --shadow: none;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .header-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-badge {
+      width: 34px; height: 34px; border-radius: 10px;
+      background: var(--accent); color: var(--accent-ink);
+      display: grid; place-items: center; font-weight: 800; font-size: 16px;
+    }
+    .brand h1 { font-size: 1.08rem; margin: 0; }
+    .brand small { display: block; color: var(--muted); font-size: .78rem; }
+    .conn-status {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: .84rem; color: var(--muted);
+    }
+    .dot {
+      width: 8px; height: 8px; border-radius: 99px; background: var(--muted);
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.err { background: var(--danger); }
+
+    main { max-width: 1120px; margin: 0 auto; padding: 24px 20px 64px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow);
+      margin-bottom: 18px;
+    }
+    .subcard {
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    h2 { font-size: 1.08rem; margin: 0 0 6px; }
+    h3 {
+      font-size: .8rem; margin: 0 0 12px; color: var(--muted);
+      text-transform: uppercase; letter-spacing: .05em;
+    }
+    .lead { color: var(--muted); font-size: .9rem; margin: 0 0 16px; }
+
+    .auth-grid {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr auto;
+      gap: 12px;
+      align-items: end;
+    }
+    @media (max-width: 720px) {
+      .auth-grid { grid-template-columns: 1fr; }
+    }
+    label { display: block; font-weight: 600; font-size: .84rem; margin-bottom: 6px; }
+    input, select {
+      width: 100%; min-height: 42px; padding: 9px 12px;
+      font: inherit; color: var(--text);
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    input:focus-visible, select:focus-visible, button:focus-visible {
+      outline: 3px solid var(--accent); outline-offset: 2px;
+    }
+    button {
+      min-height: 42px; padding: 9px 16px;
+      font: inherit; font-weight: 600; font-size: .9rem;
+      border-radius: 10px; border: 1px solid var(--accent);
+      background: var(--accent); color: var(--accent-ink);
+      cursor: pointer; white-space: nowrap;
+    }
+    button:hover { background: var(--accent-hover); }
+    button:disabled { opacity: .55; cursor: default; }
+    button.secondary {
+      background: transparent; color: var(--accent);
+    }
+    button.secondary:hover { background: var(--code-bg); }
+    button.danger {
+      background: transparent; border-color: var(--danger); color: var(--danger);
+      min-height: 34px; padding: 4px 10px; font-size: .82rem;
+    }
+    button.danger:hover { background: var(--danger-bg); }
+    button.sm { min-height: 34px; padding: 4px 10px; font-size: .82rem; }
+
+    .tabs {
+      display: inline-flex; gap: 4px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      padding: 4px; border-radius: 12px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .tabs button {
+      border: 0; background: transparent; color: var(--muted);
+      min-height: 38px; padding: 0 14px; border-radius: 9px;
+    }
+    .tabs button.active { background: var(--accent); color: var(--accent-ink); }
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    .toolbar {
+      display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 16px;
+    }
+    .toolbar .field { min-width: 150px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .kpi strong { display: block; font-size: 1.65rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+    .kpi span { font-size: .8rem; color: var(--muted); }
+    .kpi.ok strong { color: var(--ok); }
+    .kpi.warn strong { color: var(--warn); }
+    .kpi.err strong { color: var(--danger); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    .bar-row {
+      display: grid; grid-template-columns: 1fr auto; gap: 4px 10px;
+      align-items: center; margin-bottom: 10px; font-size: .88rem;
+    }
+    .bar-row:last-child { margin-bottom: 0; }
+    .bar-track {
+      grid-column: 1 / -1; height: 8px; border-radius: 99px;
+      background: var(--line); overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%; background: var(--accent); border-radius: 99px;
+      transition: width .25s ease;
+    }
+    .bar-fill.ok { background: var(--ok); }
+    .bar-fill.warn { background: var(--warn); }
+    .bar-fill.err { background: var(--danger); }
+    .num { font-variant-numeric: tabular-nums; color: var(--muted); }
+
+    table {
+      width: 100%; border-collapse: collapse; font-size: .88rem;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 10px 8px; border-bottom: 1px solid var(--line); text-align: left;
+    }
+    th { font-size: .78rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    th.right, td.right { text-align: right; }
+    tr:last-child td { border-bottom: 0; }
+    .table-wrap { overflow-x: auto; }
+
+    .form-row {
+      display: grid;
+      grid-template-columns: 1.4fr .8fr .8fr auto;
+      gap: 12px; align-items: end;
+    }
+    .form-row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 12px; align-items: end;
+    }
+    @media (max-width: 720px) {
+      .form-row, .form-row-2 { grid-template-columns: 1fr; }
+    }
+
+    .code-box {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      background: var(--code-bg); border: 1px solid var(--line);
+      border-radius: 12px; padding: 12px 16px; margin-top: 12px;
+    }
+    .code-box strong {
+      font: 700 1.3rem/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      letter-spacing: .06em;
+    }
+    .code-box small { display: block; color: var(--muted); font-size: .8rem; margin-top: 2px; }
+
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 99px;
+      font-size: .75rem; font-weight: 600;
+    }
+    .badge.ok { background: var(--ok-bg); color: var(--ok); }
+    .badge.warn { background: var(--warn-bg); color: var(--warn); }
+    .badge.err { background: var(--danger-bg); color: var(--danger); }
+
+    .msg {
+      padding: 10px 14px; border-radius: 10px; font-size: .88rem; font-weight: 600;
+      margin-top: 12px; display: none;
+    }
+    .msg.show { display: block; }
+    .msg.ok { background: var(--ok-bg); color: var(--ok); }
+    .msg.err { background: var(--danger-bg); color: var(--danger); }
+    .empty { color: var(--muted); font-size: .9rem; padding: 14px 0; text-align: center; }
+    .hint { color: var(--muted); font-size: .82rem; margin: 8px 0 0; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-badge">A</div>
+        <div>
+          <h1>AILA · Pannello di Controllo</h1>
+          <small>Statistiche anonimizzate, esclusioni e codici Rappresentante</small>
+        </div>
+      </div>
+      <div class="conn-status">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusText">Non connesso</span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="card" id="authCard">
+      <h2>Connessione al Worker</h2>
+      <p class="lead">Inserisci l'URL del backend AILA e il tuo <code>ADMIN_SECRET</code>. La chiave resta solo nella memoria della scheda corrente (non viene salvata su disco).</p>
+      <div class="auth-grid">
+        <div>
+          <label for="apiBase">URL Backend (Worker)</label>
+          <input id="apiBase" type="url" placeholder="https://aila-api.tuo-dominio.workers.dev" />
+        </div>
+        <div>
+          <label for="adminSecret">ADMIN_SECRET</label>
+          <input id="adminSecret" type="password" autocomplete="off" placeholder="••••••••••••••••" />
+        </div>
+        <div>
+          <button id="connectBtn" type="button">Connetti</button>
+        </div>
+      </div>
+      <div class="msg" id="authMsg"></div>
+    </section>
+
+    <div id="dashboard" class="hidden">
+      <nav class="tabs" role="tablist">
+        <button type="button" class="active" data-tab="stats">Statistiche</button>
+        <button type="button" data-tab="invites">Codici Rappresentante</button>
+        <button type="button" data-tab="reset">Recupero Password</button>
+        <button type="button" data-tab="exclusions">Esclusioni Analytics</button>
+      </nav>
+
+      <!-- TAB 1: STATISTICHE -->
+      <section class="panel active" id="tab-stats">
+        <div class="card">
+          <div class="toolbar">
+            <div class="field">
+              <label for="statsMode">Modalità</label>
+              <select id="statsMode">
+                <option value="month">Mensile</option>
+                <option value="year">Annuale</option>
+              </select>
+            </div>
+            <div class="field" id="monthField">
+              <label for="statsMonth">Mese</label>
+              <input id="statsMonth" type="month" />
+            </div>
+            <div class="field hidden" id="yearField">
+              <label for="statsYear">Anno</label>
+              <input id="statsYear" type="number" min="2024" max="2100" step="1" />
+            </div>
+            <div>
+              <button id="refreshStatsBtn" type="button">Aggiorna</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" id="kpiGrid"></div>
+
+          <div class="grid-2">
+            <div class="subcard">
+              <h3>Sezioni più usate</h3>
+              <div id="sectionsBars"></div>
+            </div>
+            <div class="subcard">
+              <h3>Azioni principali</h3>
+              <div id="actionsBars"></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="subcard">
+              <h3>Piattaforme</h3>
+              <div id="platformsBars"></div>
+            </div>
+            <div class="subcard">
+              <h3>Frequenza d'uso</h3>
+              <div id="frequencyBars"></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="subcard">
+              <h3>Errori segnalati</h3>
+              <div id="errorsBars"></div>
+            </div>
+            <div class="subcard">
+              <h3>Versioni App</h3>
+              <div class="table-wrap" id="versionsTable"></div>
+            </div>
+          </div>
+
+          <div class="subcard">
+            <h3>Andamento mensile dell'anno</h3>
+            <div class="table-wrap" id="seriesTable"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: CODICI RAPPRESENTANTE -->
+      <section class="panel" id="tab-invites">
+        <div class="card">
+          <h2>Genera nuovi codici Rappresentante</h2>
+          <p class="lead">I codici in chiaro vengono mostrati solo una volta al momento della creazione; sul database viene salvato solo l'hash.</p>
+          <div class="form-row">
+            <div>
+              <label for="inviteClass">Classe (es. 4 CSA)</label>
+              <input id="inviteClass" type="text" placeholder="4 CSA" />
+            </div>
+            <div>
+              <label for="inviteCount">Quantità</label>
+              <select id="inviteCount">
+                <option value="1">1 codice</option>
+                <option value="2">2 codici</option>
+              </select>
+            </div>
+            <div>
+              <label for="inviteTtl">Validità (giorni)</label>
+              <input id="inviteTtl" type="number" min="1" max="30" value="7" />
+            </div>
+            <div>
+              <button id="issueInviteBtn" type="button">Genera</button>
+            </div>
+          </div>
+          <div id="issuedCodes"></div>
+          <div class="msg" id="inviteMsg"></div>
+        </div>
+
+        <div class="card">
+          <div class="toolbar" style="margin-bottom: 12px;">
+            <div class="field" style="flex: 1;">
+              <label for="filterClass">Filtra per classe (opzionale)</label>
+              <input id="filterClass" type="text" placeholder="Es. 4 CSA" />
+            </div>
+            <div>
+              <button id="loadInvitesBtn" type="button" class="secondary">Aggiorna elenco</button>
+            </div>
+          </div>
+          <div class="table-wrap" id="invitesTable"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: RECUPERO PASSWORD RAPPRESENTANTE -->
+      <section class="panel" id="tab-reset">
+        <div class="card">
+          <h2>Codice di recupero password Rappresentante</h2>
+          <p class="lead">Da usare solo dopo aver verificato l'identità del Rappresentante.</p>
+          <div class="form-row-2">
+            <div>
+              <label for="resetUsername">Username</label>
+              <input id="resetUsername" type="text" placeholder="mario.rossi" />
+            </div>
+            <div>
+              <label for="resetClass">Classe</label>
+              <input id="resetClass" type="text" placeholder="4 CSA" />
+            </div>
+            <div>
+              <button id="issueResetBtn" type="button">Genera codice</button>
+            </div>
+          </div>
+          <div id="resetResult"></div>
+          <div class="msg" id="resetMsg"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: ESCLUSIONI ANALYTICS -->
+      <section class="panel" id="tab-exclusions">
+        <div class="card">
+          <h2>Escludi un utente dalle analytics</h2>
+          <p class="lead">Utile per escludere account di test o sviluppatori dalle statistiche aggregate.</p>
+          <div class="form-row-2">
+            <div>
+              <label for="exclUsername">Username</label>
+              <input id="exclUsername" type="text" placeholder="dev.test" />
+            </div>
+            <div>
+              <label for="exclClass">Classe (opzionale)</label>
+              <input id="exclClass" type="text" placeholder="4 CSA" />
+            </div>
+            <div>
+              <button id="addExclBtn" type="button">Escludi</button>
+            </div>
+          </div>
+          <div class="msg" id="exclMsg"></div>
+        </div>
+
+        <div class="card">
+          <div class="toolbar" style="justify-content: space-between; margin-bottom: 8px;">
+            <h2 style="margin: 0;">Utenti attualmente esclusi</h2>
+            <button id="loadExclBtn" type="button" class="secondary sm">Aggiorna</button>
+          </div>
+          <div class="table-wrap" id="exclTable"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const state = {
+      baseUrl: '',
+      secret: '',
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[c]);
+
+    const SECTION_LABELS = {
+      circolari: 'Circolari',
+      calendario: 'Calendario',
+      bacheca: 'Bacheca',
+      mappa: 'Mappa posti',
+      gita: 'Gita',
+      forum: 'Forum',
+      sondaggi: 'Sondaggi',
+      ai: 'Assistente AI',
+    };
+    const ACTION_LABELS = {
+      summary_read: 'Riassunti letti',
+      deadline_added: 'Scadenze aggiunte',
+      proposal_created: 'Proposte create',
+      vote_cast: 'Voti espressi',
+      comment_created: 'Commenti creati',
+    };
+    const ERROR_LABELS = {
+      crash: 'Crash app',
+      sync: 'Errori sync',
+      ai: 'Errori AI',
+    };
+    const PLATFORM_LABELS = {
+      android: 'Android',
+      ios: 'iOS',
+      pwa: 'Web / PWA',
+    };
+
+    // Default dates
+    const now = new Date();
+    const ym = now.toISOString().slice(0, 7);
+    const yr = String(now.getUTCFullYear());
+    $('statsMonth').value = ym;
+    $('statsYear').value = yr;
+    $('apiBase').value = localStorage.getItem('aila_admin_base_url') || '';
+
+    function showMsg(el, text, kind) {
+      el.textContent = text;
+      el.className = `msg show ${kind}`;
+    }
+    function hideMsg(el) {
+      el.className = 'msg';
+    }
+
+    async function api(path, opts = {}) {
+      const url = `${state.baseUrl}${path}`;
+      const res = await fetch(url, {
+        ...opts,
+        headers: {
+          'X-Admin-Secret': state.secret,
+          ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(opts.headers || {}),
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `Errore HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    function fmtDate(iso) {
+      if (!iso) return '—';
+      try {
+        return new Date(iso).toLocaleString('it-IT', {
+          dateStyle: 'short', timeStyle: 'short',
+        });
+      } catch {
+        return iso;
+      }
+    }
+
+    function renderBars(container, items, variant = '') {
+      if (!items.length) {
+        container.innerHTML = '<div class="empty">Nessun dato nel periodo</div>';
+        return;
+      }
+      const max = Math.max(1, ...items.map((i) => i.value));
+      container.innerHTML = items.map((item) => {
+        const pct = Math.round((item.value / max) * 100);
+        return `
+          <div class="bar-row">
+            <span>${esc(item.label)}</span>
+            <span class="num">${esc(item.sub ?? item.value)}</span>
+            <div class="bar-track"><div class="bar-fill ${variant}" style="width:${pct}%"></div></div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // Tabs
+    document.querySelectorAll('.tabs button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tabs button').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+        btn.classList.add('active');
+        $(`tab-${btn.dataset.tab}`).classList.add('active');
+      });
+    });
+
+    // Mode toggle
+    $('statsMode').addEventListener('change', () => {
+      const isYear = $('statsMode').value === 'year';
+      $('monthField').classList.toggle('hidden', isYear);
+      $('yearField').classList.toggle('hidden', !isYear);
+    });
+
+    // Connect
+    $('connectBtn').addEventListener('click', async () => {
+      const base = $('apiBase').value.trim().replace(/\/+$/, '');
+      const secret = $('adminSecret').value.trim();
+      hideMsg($('authMsg'));
+      if (!base || !secret) {
+        showMsg($('authMsg'), 'Inserisci sia l’URL del backend che ADMIN_SECRET.', 'err');
+        return;
+      }
+      state.baseUrl = base;
+      state.secret = secret;
+      localStorage.setItem('aila_admin_base_url', base);
+
+      try {
+        $('connectBtn').disabled = true;
+        await loadStats();
+        $('statusDot').className = 'dot ok';
+        $('statusText').textContent = 'Connesso';
+        $('dashboard').classList.remove('hidden');
+        showMsg($('authMsg'), 'Connesso con successo.', 'ok');
+        loadInvites();
+        loadExclusions();
+      } catch (err) {
+        $('statusDot').className = 'dot err';
+        $('statusText').textContent = 'Errore';
+        showMsg($('authMsg'), err.message || 'Impossibile connettersi.', 'err');
+      } finally {
+        $('connectBtn').disabled = false;
+      }
+    });
+
+    // STATS
+    async function loadStats() {
+      const mode = $('statsMode').value;
+      const period = mode === 'year' ? $('statsYear').value.trim() : $('statsMonth').value.trim();
+      const data = await api(`/api/admin/analytics?mode=${encodeURIComponent(mode)}&period=${encodeURIComponent(period)}`);
+
+      const totalActions = Object.values(data.actions || {}).reduce((a, b) => a + b, 0);
+      $('kpiGrid').innerHTML = [
+        { label: 'Utenti attivi', value: data.activeUsers, cls: 'ok' },
+        { label: 'Utenti totali (esclusi admin)', value: data.totalUsers, cls: '' },
+        { label: 'Azioni registrate', value: totalActions, cls: '' },
+        { label: 'Errori totali', value: data.errors?.total ?? 0, cls: (data.errors?.total ?? 0) > 0 ? 'err' : '' },
+        { label: 'Opt-out privacy', value: data.optOutUsers, cls: '' },
+        { label: 'Esclusi manualmente', value: data.adminExcludedUsers, cls: '' },
+      ].map((k) => `
+        <div class="kpi ${k.cls}">
+          <strong>${k.value}</strong>
+          <span>${esc(k.label)}</span>
+        </div>
+      `).join('');
+
+      renderBars(
+        $('sectionsBars'),
+        (data.sections || []).map((s) => ({
+          label: SECTION_LABELS[s.section] || s.section,
+          value: s.totalOpens,
+          sub: `${s.totalOpens} aperture · ${s.uniqueUsers} utenti`,
+        }))
+      );
+
+      renderBars(
+        $('actionsBars'),
+        Object.entries(data.actions || {}).map(([k, v]) => ({
+          label: ACTION_LABELS[k] || k,
+          value: v,
+        })),
+        'ok'
+      );
+
+      renderBars(
+        $('platformsBars'),
+        Object.entries(data.platforms || {}).map(([k, v]) => ({
+          label: PLATFORM_LABELS[k] || k,
+          value: v,
+        }))
+      );
+
+      const f = data.frequency || { d1: 0, d2_4: 0, d5plus: 0 };
+      renderBars($('frequencyBars'), [
+        { label: '1 giorno', value: f.d1 },
+        { label: '2–4 giorni', value: f.d2_4 },
+        { label: '5+ giorni', value: f.d5plus },
+      ], 'warn');
+
+      renderBars(
+        $('errorsBars'),
+        ['crash', 'sync', 'ai'].map((k) => ({
+          label: ERROR_LABELS[k],
+          value: data.errors?.[k]?.total ?? 0,
+        })),
+        'err'
+      );
+
+      const versions = data.versions || [];
+      $('versionsTable').innerHTML = versions.length ? `
+        <table>
+          <thead><tr><th>Piattaforma</th><th>Versione</th><th class="right">Utenti</th></tr></thead>
+          <tbody>
+            ${versions.map((v) => `
+              <tr>
+                <td>${esc(PLATFORM_LABELS[v.platform] || v.platform)}</td>
+                <td><code>${esc(v.appVersion)}</code></td>
+                <td class="right">${v.activeUsers}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      ` : '<div class="empty">Nessuna versione registrata</div>';
+
+      const series = data.monthlySeries || [];
+      $('seriesTable').innerHTML = `
+        <table>
+          <thead>
+            <tr><th>Mese</th><th class="right">Utenti attivi</th><th class="right">Azioni</th><th class="right">Errori</th></tr>
+          </thead>
+          <tbody>
+            ${series.map((m) => `
+              <tr>
+                <td>${esc(m.month)}</td>
+                <td class="right">${m.activeUsers}</td>
+                <td class="right">${m.totalActions}</td>
+                <td class="right">${m.totalErrors}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    $('refreshStatsBtn').addEventListener('click', () => loadStats().catch((e) => showMsg($('authMsg'), e.message, 'err')));
+
+    // INVITES
+    $('issueInviteBtn').addEventListener('click', async () => {
+      hideMsg($('inviteMsg'));
+      $('issuedCodes').innerHTML = '';
+      const classLabel = $('inviteClass').value.trim();
+      const count = Number($('inviteCount').value);
+      const ttlDays = Number($('inviteTtl').value);
+      if (!classLabel) {
+        showMsg($('inviteMsg'), 'Inserisci la classe (es. 4 CSA).', 'err');
+        return;
+      }
+      try {
+        $('issueInviteBtn').disabled = true;
+        const res = await api('/api/admin/representative-invites', {
+          method: 'POST',
+          body: JSON.stringify({ classLabel, count, ttlDays }),
+        });
+        $('issuedCodes').innerHTML = res.codes.map((code) => `
+          <div class="code-box">
+            <div>
+              <strong>${esc(code)}</strong>
+              <small>Classe ${esc(res.classLabel)} · scade il ${esc(fmtDate(res.expiresAt))}</small>
+            </div>
+            <button type="button" class="secondary sm" data-copy="${esc(code)}">Copia</button>
+          </div>
+        `).join('');
+        $('issuedCodes').querySelectorAll('[data-copy]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            await navigator.clipboard.writeText(btn.dataset.copy);
+            btn.textContent = 'Copiato!';
+            setTimeout(() => { btn.textContent = 'Copia'; }, 1500);
+          });
+        });
+        if (res.representatives >= 2) {
+          showMsg($('inviteMsg'), `Attenzione: la classe ${res.classLabel} ha già ${res.representatives} rappresentanti.`, 'err');
+        } else {
+          showMsg($('inviteMsg'), 'Codici generati. Copiali subito: non saranno più visibili.', 'ok');
+        }
+        loadInvites();
+      } catch (err) {
+        showMsg($('inviteMsg'), err.message, 'err');
+      } finally {
+        $('issueInviteBtn').disabled = false;
+      }
+    });
+
+    async function loadInvites() {
+      const filter = $('filterClass').value.trim();
+      const q = filter ? `?classLabel=${encodeURIComponent(filter)}` : '';
+      try {
+        const data = await api(`/api/admin/representative-invites${q}`);
+        const rows = data.invites || [];
+        if (!rows.length) {
+          $('invitesTable').innerHTML = '<div class="empty">Nessun codice trovato.</div>';
+          return;
+        }
+        $('invitesTable').innerHTML = `
+          <table>
+            <thead>
+              <tr>
+                <th>Classe</th>
+                <th>Stato</th>
+                <th>Creato</th>
+                <th>Scadenza</th>
+                <th>Usato da</th>
+                <th class="right">Azione</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map((r) => {
+                const expired = !r.usedAt && new Date(r.expiresAt).getTime() < Date.now();
+                const badge = r.usedAt
+                  ? '<span class="badge ok">Usato</span>'
+                  : expired
+                    ? '<span class="badge err">Scaduto</span>'
+                    : '<span class="badge warn">Attivo</span>';
+                return `
+                  <tr>
+                    <td><strong>${esc(r.classLabel)}</strong></td>
+                    <td>${badge}</td>
+                    <td>${esc(fmtDate(r.createdAt))}</td>
+                    <td>${esc(fmtDate(r.expiresAt))}</td>
+                    <td>${esc(r.usedBy || '—')}</td>
+                    <td class="right">
+                      ${!r.usedAt ? `<button type="button" class="danger" data-revoke="${esc(r.id)}">Ritira</button>` : ''}
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        `;
+        $('invitesTable').querySelectorAll('[data-revoke]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            if (!confirm('Ritirare questo codice non ancora usato?')) return;
+            try {
+              await api(`/api/admin/representative-invites/${encodeURIComponent(btn.dataset.revoke)}`, { method: 'DELETE' });
+              loadInvites();
+            } catch (err) {
+              showMsg($('inviteMsg'), err.message, 'err');
+            }
+          });
+        });
+      } catch (err) {
+        $('invitesTable').innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+      }
+    }
+
+    $('loadInvitesBtn').addEventListener('click', loadInvites);
+
+    // RESET CODE
+    $('issueResetBtn').addEventListener('click', async () => {
+      hideMsg($('resetMsg'));
+      $('resetResult').innerHTML = '';
+      const username = $('resetUsername').value.trim();
+      const classLabel = $('resetClass').value.trim();
+      if (!username || !classLabel) {
+        showMsg($('resetMsg'), 'Inserisci username e classe.', 'err');
+        return;
+      }
+      try {
+        $('issueResetBtn').disabled = true;
+        const res = await api('/api/admin/representative-reset-code', {
+          method: 'POST',
+          body: JSON.stringify({ username, classLabel }),
+        });
+        const code = res.code || res.resetCode || JSON.stringify(res);
+        $('resetResult').innerHTML = `
+          <div class="code-box">
+            <div>
+              <strong>${esc(code)}</strong>
+              <small>Per @${esc(res.username || username)} · scade il ${esc(fmtDate(res.expiresAt))}</small>
+            </div>
+            <button type="button" class="secondary sm" id="copyResetBtn">Copia</button>
+          </div>
+        `;
+        $('copyResetBtn').addEventListener('click', async () => {
+          await navigator.clipboard.writeText(code);
+          $('copyResetBtn').textContent = 'Copiato!';
+        });
+        showMsg($('resetMsg'), 'Codice di recupero generato.', 'ok');
+      } catch (err) {
+        showMsg($('resetMsg'), err.message, 'err');
+      } finally {
+        $('issueResetBtn').disabled = false;
+      }
+    });
+
+    // EXCLUSIONS
+    async function loadExclusions() {
+      try {
+        const data = await api('/api/admin/analytics/exclusions');
+        const rows = data.exclusions || [];
+        if (!rows.length) {
+          $('exclTable').innerHTML = '<div class="empty">Nessun utente escluso manualmente.</div>';
+          return;
+        }
+        $('exclTable').innerHTML = `
+          <table>
+            <thead>
+              <tr><th>Username</th><th>Ruolo</th><th>Classe</th><th class="right">Azione</th></tr>
+            </thead>
+            <tbody>
+              ${rows.map((u) => `
+                <tr>
+                  <td>@${esc(u.username)}</td>
+                  <td>${esc(u.role)}</td>
+                  <td>${esc(u.classLabel)}</td>
+                  <td class="right"><button type="button" class="secondary sm" data-restore="${esc(u.id)}">Ricollega</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+        $('exclTable').querySelectorAll('[data-restore]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            try {
+              await api(`/api/admin/analytics/exclusions/${encodeURIComponent(btn.dataset.restore)}`, { method: 'DELETE' });
+              loadExclusions();
+            } catch (err) {
+              showMsg($('exclMsg'), err.message, 'err');
+            }
+          });
+        });
+      } catch (err) {
+        $('exclTable').innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+      }
+    }
+
+    $('addExclBtn').addEventListener('click', async () => {
+      hideMsg($('exclMsg'));
+      const username = $('exclUsername').value.trim();
+      const classLabel = $('exclClass').value.trim();
+      if (!username) {
+        showMsg($('exclMsg'), 'Inserisci uno username.', 'err');
+        return;
+      }
+      try {
+        await api('/api/admin/analytics/exclusions', {
+          method: 'POST',
+          body: JSON.stringify({ username, ...(classLabel ? { classLabel } : {}) }),
+        });
+        $('exclUsername').value = '';
+        $('exclClass').value = '';
+        showMsg($('exclMsg'), 'Utente escluso dalle analytics.', 'ok');
+        loadExclusions();
+      } catch (err) {
+        showMsg($('exclMsg'), err.message, 'err');
+      }
+    });
+
+    $('loadExclBtn').addEventListener('click', loadExclusions);
+
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  </script>
+</body>
+</html>
