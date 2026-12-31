@@ -17,6 +17,19 @@ describe('CORS', () => {
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://aila-scuola.pages.dev');
   });
 
+  it('ammette AILA Admin PWA e X-Admin-Secret', async () => {
+    const res = await worker.fetch(new Request('https://api.test/api/admin/analytics', {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://aila-admin.pages.dev',
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'X-Admin-Secret',
+      },
+    }), env, ctx);
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://aila-admin.pages.dev');
+    expect(res.headers.get('Access-Control-Allow-Headers')).toContain('X-Admin-Secret');
+  });
+
   it('ammette localhost in sviluppo', async () => {
     const res = await preflight('http://localhost:5173');
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:5173');

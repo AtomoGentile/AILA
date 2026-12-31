@@ -54,10 +54,15 @@ app.use('*', logger());
 // quindi non ne è toccata. La beta vive sul branch preview dedicato di Cloudflare Pages.
 const LOCALHOST_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const BETA_PWA_ORIGIN = 'https://beta.aila-scuola.pages.dev';
+const ADMIN_PWA_ORIGIN = 'https://aila-admin.pages.dev';
 app.use('*', async (c, next) => {
   const allowed = (c.env.WEB_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean);
   return cors({
-    origin: (origin) => (allowed.includes(origin) || origin === BETA_PWA_ORIGIN || LOCALHOST_ORIGIN.test(origin) ? origin : null),
+    origin: (origin) => (
+      allowed.includes(origin) || origin === BETA_PWA_ORIGIN || origin === ADMIN_PWA_ORIGIN || LOCALHOST_ORIGIN.test(origin)
+        ? origin
+        : null
+    ),
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type', 'Authorization', 'X-Admin-Secret'],
     maxAge: 86400,

@@ -1,8 +1,10 @@
 {
+  "id": "./",
   "name": "AILA Admin",
   "short_name": "AILA Admin",
   "description": "Pannello di controllo AILA: statistiche, esclusioni e codici Rappresentante",
-  "start_url": "./index.html",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#0c0e1a",
   "theme_color": "#4f46e5",
