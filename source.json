@@ -14,11 +14,21 @@
       "localizedDescription": "AILA – La tua scuola, sincronizzata.\n\nL'app che tiene tutta la scuola in un posto solo: circolari e comunicazioni sempre aggiornate sul telefono, con notifiche anche quando l'app è chiusa.",
       "iconURL": "https://raw.githubusercontent.com/AtomoGentile/AILA/main/iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/Icon-1024.png",
       "tintColor": "#0A1330",
-      "version": "2.1.0",
-      "versionDate": "2026-12-30T17:03:40Z",
-      "downloadURL": "https://github.com/AtomoGentile/AILA/releases/download/v2.1.0/AILA.ipa",
-      "size": 23881459,
+      "version": "2.1.1",
+      "versionDate": "2027-01-02T14:35:04Z",
+      "downloadURL": "https://github.com/AtomoGentile/AILA/releases/download/v2.1.1/AILA.ipa",
+      "size": 23881460,
       "versions": [
+        {
+          "version": "2.1.1",
+          "buildVersion": "197",
+          "date": "2027-01-02T14:35:04Z",
+          "localizedDescription": "v2.1.1",
+          "downloadURL": "https://github.com/AtomoGentile/AILA/releases/download/v2.1.1/AILA.ipa",
+          "size": 23881460,
+          "sha256": "15241ca730c14785e5a7859382f979a7fbc257d4878a27ba17788f7ea5c69358",
+          "minOSVersion": "17.0"
+        },
         {
           "version": "2.1.0",
           "buildVersion": "196",
